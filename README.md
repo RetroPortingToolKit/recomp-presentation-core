@@ -8,6 +8,12 @@ aspect/integer/DPI geometry, sharp-bilinear prescaling, mipmap reuse and explici
 snapshot observers. The rational host pacing header comes from Genesis; its
 clocks never advance guest simulation.
 
+The aspect.hpp header separates the display shape of the original picture
+from the width exposed by a wider camera. Use expanded_aspect(target, base,
+reference) for projection and visibility. Fit the physical target at presentation.
+A target narrower than the base adds no columns. Fit the base with borders
+in that case and for scenes that cannot expand.
+
 `layout.hpp` provides exact reduced-aspect, rounded adaptive fit and integer fit
 with proportional downscale, inverse pointer mapping and sharp prescale selection.
 These retain the GBA adapter's existing geometry policies as explicit functions.
