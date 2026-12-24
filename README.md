@@ -17,6 +17,12 @@ in that case and for scenes that cannot expand.
 `layout.hpp` provides exact reduced-aspect, rounded adaptive fit and integer fit
 with proportional downscale, inverse pointer mapping and sharp prescale selection.
 These retain the GBA adapter's existing geometry policies as explicit functions.
+`two_screens.hpp` places the two screens of one console, of any two sizes: stacked
+with an optional gap, one inset in a corner of the other, or in separate windows.
+It gives the rectangles to draw, in order and with the inset's opacity, and maps a
+pointer back to the touch screen. An inset blocks touch on the screen beneath it.
+The host owns its windows and draws.
+
 `capture.h` provides SMS/Game Gear's nearest ARGB capture fit, including crop
 stride, opaque alpha and centered black bars.
 
