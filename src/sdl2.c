@@ -11,6 +11,10 @@ struct RpSdl2 {
     Uint32 format;
     int width, height, sharp_w, sharp_h, linear, sharp_target_failed;
     int even_w, even_h, even_failed_w, even_failed_h;
+#if SDL_VERSION_ATLEAST(2,0,18)
+    SDL_Vertex *strips;
+    int *strip_order, strip_room, strip_count, strip_batch;
+#endif
     unsigned source_w, source_h;
 };
 void rp_sdl2_reset_sharp(RpSdl2 *p) {
@@ -56,6 +60,9 @@ void rp_sdl2_destroy(RpSdl2 *p) {
     if (!p) return;
     rp_sdl2_reset_sharp(p);
     if (p->texture) SDL_DestroyTexture(p->texture);
+#if SDL_VERSION_ATLEAST(2,0,18)
+    free(p->strips); free(p->strip_order);
+#endif
     free(p);
 }
 SDL_Texture *rp_sdl2_texture(RpSdl2 *p) { return p ? p->texture : NULL; }
@@ -146,15 +153,73 @@ static int ensure_even(RpSdl2 *p, int w, int h) {
     scale_mode(p->even, 0);
     return 1;
 }
+static int strip_copy(RpSdl2 *p, SDL_Texture *t, const SDL_Rect *src, const SDL_Rect *dst, Uint8 share) {
+    return SDL_SetTextureAlphaMod(t, share) == 0 && SDL_RenderCopy(p->renderer, t, src, dst) == 0;
+}
+/* One source line over one destination line, blended at the given share. SDL
+ * 2.0.18 and later collect a whole axis into a single draw; its software
+ * renderer rounds one-line texture coordinates down, so that one copies. */
+#if SDL_VERSION_ATLEAST(2,0,18)
+static int strip_begin(RpSdl2 *p, int lines) {
+    SDL_Vertex *strips;
+    SDL_RendererInfo info;
+    int *order, i;
+    p->strip_count = 0;
+    SDL_zero(info);
+    p->strip_batch = SDL_GetRendererInfo(p->renderer, &info) == 0 &&
+        !(info.flags & SDL_RENDERER_SOFTWARE);
+    if (!p->strip_batch) return 1;
+    if (lines <= p->strip_room) return 1;
+    strips = (SDL_Vertex *)realloc(p->strips, sizeof(*strips) * 4u * (size_t)lines);
+    if (!strips) return 0;
+    p->strips = strips;
+    order = (int *)realloc(p->strip_order, sizeof(*order) * 6u * (size_t)lines);
+    if (!order) return 0;
+    p->strip_order = order; p->strip_room = lines;
+    for (i = 0; i < lines; ++i, order += 6) {
+        order[0] = i * 4; order[1] = order[3] = i * 4 + 1; order[2] = order[5] = i * 4 + 2;
+        order[4] = i * 4 + 3;
+    }
+    return 1;
+}
+static int strip(RpSdl2 *p, SDL_Texture *t, const SDL_Rect *src, const SDL_Rect *dst,
+                 Uint8 share, float tw, float th) {
+    SDL_Vertex *v;
+    int i;
+    if (!p->strip_batch) return strip_copy(p, t, src, dst, share);
+    v = p->strips + p->strip_count++ * 4;
+    for (i = 0; i < 4; ++i) {
+        v[i].position.x = (float)(dst->x + (i & 1 ? dst->w : 0));
+        v[i].position.y = (float)(dst->y + (i & 2 ? dst->h : 0));
+        v[i].tex_coord.x = (float)(src->x + (i & 1 ? src->w : 0)) / tw;
+        v[i].tex_coord.y = (float)(src->y + (i & 2 ? src->h : 0)) / th;
+        v[i].color.r = v[i].color.g = v[i].color.b = 255; v[i].color.a = share;
+    }
+    return 1;
+}
+static int strip_end(RpSdl2 *p, SDL_Texture *t) {
+    return !p->strip_count || SDL_RenderGeometry(p->renderer, t, p->strips, p->strip_count * 4,
+                                                 p->strip_order, p->strip_count * 6) == 0;
+}
+#else
+static int strip_begin(RpSdl2 *p, int lines) { (void)p; (void)lines; return 1; }
+static int strip(RpSdl2 *p, SDL_Texture *t, const SDL_Rect *src, const SDL_Rect *dst,
+                 Uint8 share, float tw, float th) {
+    (void)tw; (void)th;
+    return strip_copy(p, t, src, dst, share);
+}
+static int strip_end(RpSdl2 *p, SDL_Texture *t) { (void)p; (void)t; return 1; }
+#endif
 /* Scale one axis. A destination line inside one source line copies it; a line
  * across several source lines averages them by the share each one covers. */
-static int even_axis(SDL_Renderer *r, SDL_Texture *t, SDL_Rect src, SDL_Rect dst, int vertical) {
+static int even_axis(RpSdl2 *p, SDL_Texture *t, SDL_Rect src, SDL_Rect dst, int vertical) {
     const int from = vertical ? src.h : src.w, to = vertical ? dst.h : dst.w;
     const int src0 = vertical ? src.y : src.x, dst0 = vertical ? dst.y : dst.x;
-    int d, ok = SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE) == 0 &&
-        SDL_SetTextureAlphaMod(t, 255) == 0 && SDL_RenderCopy(r, t, &src, &dst) == 0;
-    if (from == to || to % from == 0) return ok;
-    ok = ok && SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND) == 0;
+    int d, tw = 0, th = 0, ok = SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE) == 0 &&
+        SDL_SetTextureAlphaMod(t, 255) == 0 && SDL_RenderCopy(p->renderer, t, &src, &dst) == 0;
+    if (to % from == 0) return ok;
+    ok = ok && SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND) == 0 &&
+        SDL_QueryTexture(t, NULL, NULL, &tw, &th) == 0 && strip_begin(p, from + to);
     for (d = 0; ok && d < to; ++d) {
         /* Exact shares in units of 1/to of a source line. */
         const Sint64 begin = (Sint64)d * from, end = begin + from;
@@ -165,11 +230,11 @@ static int even_axis(SDL_Renderer *r, SDL_Texture *t, SDL_Rect src, SDL_Rect dst
             covered += high - low;
             if (vertical) { src.y = src0 + (int)line; src.h = 1; dst.y = dst0 + d; dst.h = 1; }
             else { src.x = src0 + (int)line; src.w = 1; dst.x = dst0 + d; dst.w = 1; }
-            ok = SDL_SetTextureAlphaMod(t, (Uint8)(((high - low) * 255 + covered / 2) / covered)) == 0 &&
-                SDL_RenderCopy(r, t, &src, &dst) == 0;
+            ok = strip(p, t, &src, &dst, (Uint8)(((high - low) * 255 + covered / 2) / covered),
+                       (float)tw, (float)th);
         }
     }
-    return ok;
+    return ok && strip_end(p, t);
 }
 int rp_sdl2_copy_even(RpSdl2 *p, SDL_Texture *source, const SDL_Rect *crop,
                       const SDL_Rect *destination) {
@@ -190,10 +255,10 @@ int rp_sdl2_copy_even(RpSdl2 *p, SDL_Texture *source, const SDL_Rect *crop,
     across.x = across.y = 0; across.w = destination->w; across.h = src.h;
     old = SDL_GetRenderTarget(p->renderer);
     ok = SDL_SetRenderTarget(p->renderer, p->even) == 0;
-    ok = ok && even_axis(p->renderer, source, src, across, 0);
+    ok = ok && even_axis(p, source, src, across, 0);
     ok = SDL_SetRenderTarget(p->renderer, old) == 0 && ok;
     SDL_SetTextureBlendMode(source, blend);
     SDL_SetTextureAlphaMod(source, alpha);
-    ok = ok && even_axis(p->renderer, p->even, across, *destination, 1);
+    ok = ok && even_axis(p, p->even, across, *destination, 1);
     return ok ? 1 : SDL_RenderCopy(p->renderer, source, &src, destination) == 0;
 }
