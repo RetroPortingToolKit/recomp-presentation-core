@@ -33,7 +33,8 @@ keeps geometry, cropping and capture timing; no presenter or frame pacer is
 required to use either encoder.
 
 The optional `sdl2.h`/`src/sdl2.c` backend borrows an existing SDL2 renderer and
-owns upload texture reuse, bounded allocation halving and a cached sharp target.
+owns upload texture reuse, bounded allocation halving, a cached sharp target and
+an even copy that gives every source pixel the same area at any size ratio.
 Compile that C source into an existing SDL2 host and use the public include
 directory; the base library acquires no SDL dependency. The host retains windows,
 renderer/context lifetime, pixel production/color grading, UI, clear/present and
