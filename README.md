@@ -8,11 +8,29 @@ aspect/integer/DPI geometry, sharp-bilinear prescaling, mipmap reuse and explici
 snapshot observers. The rational host pacing header comes from Genesis; its
 clocks never advance guest simulation.
 
+The aspect.hpp header separates the display shape of the original picture
+from the width exposed by a wider camera. Use expanded_aspect(target, base,
+reference) for projection and visibility. Fit the physical target at presentation.
+A target narrower than the base adds no columns. Fit the base with borders
+in that case and for scenes that cannot expand.
+
 `layout.hpp` provides exact reduced-aspect, rounded adaptive fit and integer fit
 with proportional downscale, inverse pointer mapping and sharp prescale selection.
 These retain the GBA adapter's existing geometry policies as explicit functions.
+`two_screens.hpp` places the two screens of one console, of any two sizes: stacked
+with an optional gap, one inset in a corner of the other, or in separate windows.
+It gives the rectangles to draw, in order and with the inset's opacity, and maps a
+pointer back to the touch screen. An inset blocks touch on the screen beneath it.
+The host owns its windows and draws.
+
 `capture.h` provides SMS/Game Gear's nearest ARGB capture fit, including crop
 stride, opaque alpha and centered black bars.
+
+The dependency-free `png.h` encoder retains its deterministic legacy ARGB-to-RGB
+output. `rp_png_write_rgba` and `rp_png_write_rgba_sink` accept borrowed RGBA8
+pixels with a byte stride and preserve alpha in a color-type6 PNG. The host
+keeps geometry, cropping and capture timing; no presenter or frame pacer is
+required to use either encoder.
 
 The optional `sdl2.h`/`src/sdl2.c` backend borrows an existing SDL2 renderer and
 owns upload texture reuse, bounded allocation halving, a cached sharp target and
@@ -74,3 +92,22 @@ The image pipeline retains its MIT notice (`LICENSE`). Matthew Stanley's pacing,
 layout, capture and SDL2 backend contributions are also offered under MIT; see
 `LICENSE-SCOPE.md`. The historical Genesis notice remains in `LICENSES/Genesis.txt`
 for provenance. Exact original donor identities are recorded in `PROVENANCE.json`.
+
+## Used by
+
+Public repositories that pin this core as a submodule today:
+
+- [psxrecomp](https://github.com/RetroPortingToolKit/psxrecomp) — Sony PlayStation
+- [gbarecomp](https://github.com/mstan/gbarecomp) — Game Boy Advance
+- [segagenesisrecomp](https://github.com/mstan/segagenesisrecomp) — Sega Genesis / Mega Drive
+- [smsggrecomp](https://github.com/mstan/smsggrecomp) — Sega Master System / Game Gear
+
+---
+
+<p align="center">
+  <sub><b>R.A.I.D. — Retro AI Development</b> · a Discord for AI-assisted retro reverse-engineering, decomp &amp; recomp</sub>
+</p>
+
+<p align="center">
+  <a href="https://discord.gg/Ad9BwSzctP"><img src=".github/raid-discord.png" alt="Join the Retro AI Development (R.A.I.D.) Discord" width="200"></a>
+</p>
