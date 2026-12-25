@@ -59,6 +59,43 @@ int main() {
         rp_sdl2_reset_sharp(p);rp_sdl2_destroy(p);SDL_DestroyTexture(reference);
       }
     }
+    // Even scaling: one bright source pixel must light the same total amount
+    // wherever it stands, and whole ratios must stay plain copies.
+    unsigned positions=0;
+    for(const SDL_Rect destination:{SDL_Rect{3,4,60,45},SDL_Rect{0,0,63,33},SDL_Rect{5,2,31,23},SDL_Rect{2,3,13,11}}) {
+        const int sw=20,sh=15;
+        auto *p=rp_sdl2_create(r,SDL_PIXELFORMAT_ARGB8888,sw,sh,0);CHECK(p);
+        const double wanted=255.0*destination.w*destination.h/(sw*sh);
+        const bool whole=destination.w%sw==0 && destination.h%sh==0;
+        double nearest_low=1e9,nearest_high=0;
+        for(int y=1;y<sh-1;++y)for(int x=1;x<sw-1;++x) {
+            std::vector<uint32_t> source(sw*sh,0xff000000u);source[size_t(y)*sw+x]=0xffffffffu;
+            CHECK(rp_sdl2_upload(p,source.data(),sw*4));
+            const auto light=[&] {
+                double sum=0;const auto out=pixels(r);
+                for(int dy=0;dy<destination.h;++dy)for(int dx=0;dx<destination.w;++dx)
+                    sum+=out[(size_t(destination.y+dy)*73+destination.x+dx)*4];
+                return sum;
+            };
+            clear(r);CHECK(SDL_RenderCopy(r,rp_sdl2_texture(p),nullptr,&destination)==0);
+            const double plain=light();const auto copied=pixels(r);
+            nearest_low=SDL_min(nearest_low,plain);nearest_high=SDL_max(nearest_high,plain);
+            clear(r);CHECK(rp_sdl2_copy_even(p,rp_sdl2_texture(p),nullptr,&destination));
+            CHECK(SDL_fabs(light()-wanted)<=wanted*0.03+4);
+            if(whole)CHECK(pixels(r)==copied);
+            CHECK(SDL_GetRenderTarget(r)==nullptr);++positions;
+        }
+        if(!whole)CHECK(nearest_high>nearest_low*1.4);
+        // A flat picture stays flat; each 8-bit blend may round down by one.
+        std::vector<uint32_t> flat(sw*sh,0xff4a90d9u);CHECK(rp_sdl2_upload(p,flat.data(),sw*4));
+        clear(r);CHECK(rp_sdl2_copy_even(p,rp_sdl2_texture(p),nullptr,&destination));
+        const auto out=pixels(r);
+        for(int dy=0;dy<destination.h;++dy)for(int dx=0;dx<destination.w;++dx) {
+            const auto *at=&out[(size_t(destination.y+dy)*73+destination.x+dx)*4];
+            CHECK(SDL_abs(at[0]-0x4a)<=4 && SDL_abs(at[1]-0x90)<=4 && SDL_abs(at[2]-0xd9)<=4);
+        }
+        rp_sdl2_destroy(p);
+    }
     // SMS/GG capture crop/stride, bars, alpha and fractional downscale.
     const uint32_t source[]={1,2,3,999,4,5,6,999};uint32_t captured[12];
     rp_capture_argb(source,3,2,4,captured,4,3);
@@ -74,5 +111,5 @@ int main() {
         rp_sdl2_destroy(p);
     }
     SDL_DestroyRenderer(r);SDL_FreeSurface(surface);
-    std::printf("SDL2: %u matched real pixel copies, formats, filtering, sharp/crop, reuse and lifetime; capture stride/alpha/bars pass\n",copies);
+    std::printf("SDL2: %u matched real pixel copies, formats, filtering, sharp/crop, reuse and lifetime; %u even-scaling positions; capture stride/alpha/bars pass\n",copies,positions);
 }

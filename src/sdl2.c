@@ -7,16 +7,19 @@
 
 struct RpSdl2 {
     SDL_Renderer *renderer;
-    SDL_Texture *texture, *sharp;
+    SDL_Texture *texture, *sharp, *even;
     Uint32 format;
     int width, height, sharp_w, sharp_h, linear, sharp_target_failed;
+    int even_w, even_h, even_failed_w, even_failed_h;
     unsigned source_w, source_h;
 };
 void rp_sdl2_reset_sharp(RpSdl2 *p) {
     if (!p) return;
     if (p->sharp) SDL_DestroyTexture(p->sharp);
-    p->sharp = NULL;
-    p->sharp_w = p->sharp_h = 0;
+    if (p->even) SDL_DestroyTexture(p->even);
+    p->sharp = p->even = NULL;
+    p->sharp_w = p->sharp_h = p->even_w = p->even_h = 0;
+    p->even_failed_w = p->even_failed_h = 0;
 }
 static void scale_mode(SDL_Texture *t, int linear) {
 #if SDL_VERSION_ATLEAST(2,0,12)
@@ -125,4 +128,72 @@ int rp_sdl2_copy(RpSdl2 *p, SDL_Texture *source, const SDL_Rect *crop,
     }
     if (factor >= 2) SDL_SetRenderTarget(p->renderer, NULL);
     return SDL_RenderCopy(p->renderer, source, crop, destination) == 0;
+}
+static int ensure_even(RpSdl2 *p, int w, int h) {
+    if (p->even && p->even_w == w && p->even_h == h) return 1;
+    if (p->even_failed_w == w && p->even_failed_h == h) return 0;
+    if (p->even) SDL_DestroyTexture(p->even);
+    p->even_w = p->even_h = 0;
+    p->even = SDL_CreateTexture(p->renderer, SDL_PIXELFORMAT_ARGB8888,
+                                SDL_TEXTUREACCESS_TARGET, w, h);
+    if (!p->even) {
+        fprintf(stderr, "recomp-presentation: even scaling target %dx%d failed: %s; using nearest fallback\n",
+                w, h, SDL_GetError());
+        p->even_failed_w = w; p->even_failed_h = h;
+        return 0;
+    }
+    p->even_w = w; p->even_h = h;
+    scale_mode(p->even, 0);
+    return 1;
+}
+/* Scale one axis. A destination line inside one source line copies it; a line
+ * across several source lines averages them by the share each one covers. */
+static int even_axis(SDL_Renderer *r, SDL_Texture *t, SDL_Rect src, SDL_Rect dst, int vertical) {
+    const int from = vertical ? src.h : src.w, to = vertical ? dst.h : dst.w;
+    const int src0 = vertical ? src.y : src.x, dst0 = vertical ? dst.y : dst.x;
+    int d, ok = SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE) == 0 &&
+        SDL_SetTextureAlphaMod(t, 255) == 0 && SDL_RenderCopy(r, t, &src, &dst) == 0;
+    if (from == to || to % from == 0) return ok;
+    ok = ok && SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND) == 0;
+    for (d = 0; ok && d < to; ++d) {
+        /* Exact shares in units of 1/to of a source line. */
+        const Sint64 begin = (Sint64)d * from, end = begin + from;
+        Sint64 line = begin / to, covered = 0;
+        if ((line + 1) * to >= end) continue;
+        for (; ok && line * to < end; ++line) {
+            const Sint64 low = SDL_max(begin, line * to), high = SDL_min(end, (line + 1) * to);
+            covered += high - low;
+            if (vertical) { src.y = src0 + (int)line; src.h = 1; dst.y = dst0 + d; dst.h = 1; }
+            else { src.x = src0 + (int)line; src.w = 1; dst.x = dst0 + d; dst.w = 1; }
+            ok = SDL_SetTextureAlphaMod(t, (Uint8)(((high - low) * 255 + covered / 2) / covered)) == 0 &&
+                SDL_RenderCopy(r, t, &src, &dst) == 0;
+        }
+    }
+    return ok;
+}
+int rp_sdl2_copy_even(RpSdl2 *p, SDL_Texture *source, const SDL_Rect *crop,
+                      const SDL_Rect *destination) {
+    SDL_Rect src = {0, 0, 0, 0}, across;
+    SDL_Texture *old;
+    SDL_BlendMode blend;
+    Uint8 alpha;
+    int ok;
+    if (!p || !source || !destination || destination->w <= 0 || destination->h <= 0) return 0;
+    if (crop) src = *crop;
+    else if (SDL_QueryTexture(source, NULL, NULL, &src.w, &src.h) != 0) return 0;
+    if (src.w <= 0 || src.h <= 0) return 0;
+    if ((destination->w % src.w == 0 && destination->h % src.h == 0) ||
+        !ensure_even(p, destination->w, src.h) ||
+        SDL_GetTextureBlendMode(source, &blend) != 0 ||
+        SDL_GetTextureAlphaMod(source, &alpha) != 0)
+        return SDL_RenderCopy(p->renderer, source, &src, destination) == 0;
+    across.x = across.y = 0; across.w = destination->w; across.h = src.h;
+    old = SDL_GetRenderTarget(p->renderer);
+    ok = SDL_SetRenderTarget(p->renderer, p->even) == 0;
+    ok = ok && even_axis(p->renderer, source, src, across, 0);
+    ok = SDL_SetRenderTarget(p->renderer, old) == 0 && ok;
+    SDL_SetTextureBlendMode(source, blend);
+    SDL_SetTextureAlphaMod(source, alpha);
+    ok = ok && even_axis(p->renderer, p->even, across, *destination, 1);
+    return ok ? 1 : SDL_RenderCopy(p->renderer, source, &src, destination) == 0;
 }
