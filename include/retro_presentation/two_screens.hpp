@@ -6,17 +6,18 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 
 namespace retro::presentation {
 
-// Where the two screens of one console go: stacked in one window, one inset in
-// the other, or each in a window of its own. The screens may differ in size.
+// Where the two screens of one console go: stacked or side by side in one window,
+// one inset in the other, or each in a window of its own. The screens may differ in size.
 // Everything here is presentation: no function owns a window or knows a guest.
 //
 // Logical units are pixels of the screens. A placement is one window's canvas
 // in those units, and the canvas is fitted to the drawable as one picture.
-enum class TwoScreenMode : std::uint8_t { Stacked, Separate, PictureInPicture };
+enum class TwoScreenMode : std::uint8_t { Stacked, Separate, PictureInPicture, SideBySide };
 enum class InsetCorner : std::uint8_t { TopLeft, TopRight, BottomLeft, BottomRight };
 enum class ScreenFit : std::uint8_t { Contain, Integer };
 
@@ -28,10 +29,10 @@ struct ScreenRect {
 };
 
 struct TwoScreenConfig {
-    std::array<ScreenSize, 2> screens{};  // The upper one is 0, the lower one 1.
+    std::array<ScreenSize, 2> screens{};  // The upper one is 0, the lower one 1. Side by side the first is on the left.
     TwoScreenMode mode = TwoScreenMode::Stacked;
     ScreenFit fit = ScreenFit::Contain;
-    int gap = 0;                   // Stacked: empty lines between the screens. They take no touch.
+    int gap = 0;                   // Stacked: empty lines between the screens, side by side: columns. They take no touch.
     int main_screen = 0;           // Picture in picture: the one that fills the canvas.
     InsetCorner corner = InsetCorner::BottomRight;
     int inset_height = 0;          // 0 is 3/8 of the main screen's height.
@@ -102,6 +103,15 @@ inline TwoScreenPlacement place_two_screens(const TwoScreenConfig& config, int w
         result.screens[1] = {1, {(result.width - lower.width) / 2, upper.height + gap, lower.width, lower.height}, 100};
         break;
     }
+    case TwoScreenMode::SideBySide: {
+        const int gap = std::max(0, config.gap);
+        result.width = upper.width + gap + lower.width;
+        result.height = std::max(upper.height, lower.height);
+        result.count = 2;
+        result.screens[0] = {0, {0, (result.height - upper.height) / 2, upper.width, upper.height}, 100};
+        result.screens[1] = {1, {upper.width + gap, (result.height - lower.height) / 2, lower.width, lower.height}, 100};
+        break;
+    }
     }
     return result;
 }
@@ -149,6 +159,32 @@ inline bool drawable_point_to_touch(const TwoScreenConfig& config, int window, i
         if (px >= static_cast<float>(size.width) || py >= static_cast<float>(size.height)) return false;
         if (touch_x) *touch_x = px;
         if (touch_y) *touch_y = py;
+        return true;
+    }
+    return false;
+}
+
+// The place on the touch screen that is nearest to a point of the window, for a
+// finger that has slid off it. Over the screen it is where drawable_point_to_touch
+// has it. What covers the screen does not count. False when this window does not
+// show the touch screen or has no room for it.
+inline bool drawable_point_to_nearest_touch(const TwoScreenConfig& config, int window, int drawable_width,
+                                            int drawable_height, float x, float y, float* touch_x, float* touch_y) {
+    const auto placement = place_two_screens(config, window);
+    const auto layout = fit_two_screens(config, placement, drawable_width, drawable_height);
+    if (layout.width <= 0 || layout.height <= 0) return false;
+    float logical_x = 0.0f, logical_y = 0.0f;
+    (void)presentation_point_to_logical(layout, placement.width, placement.height, x, y, &logical_x, &logical_y);
+    const auto nearest = [](float logical, int start, int length, int pixels) {
+        const float at = (logical - static_cast<float>(start)) * static_cast<float>(pixels) / static_cast<float>(length);
+        return std::clamp(at, 0.0f, std::nextafter(static_cast<float>(pixels), 0.0f));
+    };
+    for (int i = 0; i < placement.count; ++i) {
+        const auto& placed = placement.screens[static_cast<std::size_t>(i)];
+        if (placed.screen != config.touch_screen) continue;
+        const auto& size = config.screens[static_cast<std::size_t>(placed.screen)];
+        if (touch_x) *touch_x = nearest(logical_x, placed.rect.x, placed.rect.width, size.width);
+        if (touch_y) *touch_y = nearest(logical_y, placed.rect.y, placed.rect.height, size.height);
         return true;
     }
     return false;

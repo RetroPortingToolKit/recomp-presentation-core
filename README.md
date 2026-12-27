@@ -18,9 +18,10 @@ in that case and for scenes that cannot expand.
 with proportional downscale, inverse pointer mapping and sharp prescale selection.
 These retain the GBA adapter's existing geometry policies as explicit functions.
 `two_screens.hpp` places the two screens of one console, of any two sizes: stacked
-with an optional gap, one inset in a corner of the other, or in separate windows.
+or side by side with an optional gap, one inset in a corner of the other, or in separate windows.
 It gives the rectangles to draw, in order and with the inset's opacity, and maps a
-pointer back to the touch screen. An inset blocks touch on the screen beneath it.
+pointer back to the touch screen, or to the nearest place on it for a finger that has
+slid off. An inset blocks touch on the screen beneath it.
 The host owns its windows and draws.
 
 `capture.h` provides SMS/Game Gear's nearest ARGB capture fit, including crop

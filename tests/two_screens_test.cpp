@@ -12,6 +12,8 @@ bool within(const ScreenRect& r, int x, int y) { return x >= r.x && y >= r.y && 
 // Unequal screens, and an equal pair.
 constexpr std::array<ScreenSize, 2> kWide{{{400, 240}, {320, 240}}};
 constexpr std::array<ScreenSize, 2> kEqual{{{256, 192}, {256, 192}}};
+// Pairs whose sizes and shapes differ much more: a television and a controller's screen.
+constexpr std::array<ScreenSize, 2> kTelevision{{{1280, 720}, {854, 480}}}, kLargeTelevision{{{1920, 1080}, {854, 480}}};
 TwoScreenConfig config(const std::array<ScreenSize, 2>& screens, TwoScreenMode mode) {
     TwoScreenConfig result;
     result.screens = screens;
@@ -37,6 +39,24 @@ bool placements() {
     p = place_two_screens(c, 1);
     REQUIRE(p.count == 1 && p.width == 320 && p.height == 240 && p.screens[0].screen == 1 && same(p.screens[0].rect, 0, 0, 320, 240));
     REQUIRE(place_two_screens(c, 2).count == 0);
+
+    c = config(kWide, TwoScreenMode::SideBySide);
+    p = place_two_screens(c);
+    REQUIRE(two_screen_windows(c) == 1 && p.count == 2 && p.width == 720 && p.height == 240 && place_two_screens(c, 1).count == 0);
+    REQUIRE(p.screens[0].screen == 0 && same(p.screens[0].rect, 0, 0, 400, 240) && p.screens[0].opacity == 100);
+    REQUIRE(p.screens[1].screen == 1 && same(p.screens[1].rect, 400, 0, 320, 240) && p.screens[1].opacity == 100);
+    c.gap = 32;
+    p = place_two_screens(c);
+    REQUIRE(p.width == 752 && p.height == 240 && same(p.screens[1].rect, 432, 0, 320, 240));
+    // The lower screen of a pair is centred beside the higher one, whichever that is.
+    p = place_two_screens(config(kTelevision, TwoScreenMode::SideBySide));
+    REQUIRE(p.width == 2134 && p.height == 720 && same(p.screens[0].rect, 0, 0, 1280, 720) && same(p.screens[1].rect, 1280, 120, 854, 480));
+    p = place_two_screens(config(kLargeTelevision, TwoScreenMode::SideBySide));
+    REQUIRE(p.width == 2774 && p.height == 1080 && same(p.screens[1].rect, 1920, 300, 854, 480));
+    p = place_two_screens(config({{{320, 200}, {200, 320}}}, TwoScreenMode::SideBySide));
+    REQUIRE(p.width == 520 && p.height == 320 && same(p.screens[0].rect, 0, 60, 320, 200) && same(p.screens[1].rect, 320, 0, 200, 320));
+    p = place_two_screens(config(kTelevision, TwoScreenMode::Stacked));
+    REQUIRE(p.width == 1280 && p.height == 1200 && same(p.screens[1].rect, 213, 720, 854, 480));
 
     c = config(kWide, TwoScreenMode::PictureInPicture);
     const auto inset = [&](InsetCorner corner) { c.corner = corner; return place_two_screens(c).screens[1].rect; };
@@ -72,6 +92,12 @@ bool drawing() {
     auto fit = fit_two_screens(c, p, 1000, 960);
     REQUIRE(same(screen_rect_to_drawable(fit, p, p.screens[0].rect), 100, 0, 800, 480));
     REQUIRE(same(screen_rect_to_drawable(fit, p, p.screens[1].rect), 180, 480, 640, 480));
+    // Side by side, with bars above and below.
+    const auto beside = config(kTelevision, TwoScreenMode::SideBySide);
+    const auto pair = place_two_screens(beside);
+    const auto wide = fit_two_screens(beside, pair, 1067, 500);
+    REQUIRE(same(screen_rect_to_drawable(wide, pair, pair.screens[0].rect), 0, 70, 640, 360));
+    REQUIRE(same(screen_rect_to_drawable(wide, pair, pair.screens[1].rect), 640, 130, 427, 240));
     c.fit = ScreenFit::Integer;
     fit = fit_two_screens(c, p, 1000, 1100);
     REQUIRE(fit.integer_scale == 2 && same(screen_rect_to_drawable(fit, p, p.screens[1].rect), 180, 550, 640, 480));
@@ -98,6 +124,9 @@ bool pointer(TwoScreenConfig c, int width, int height) {
             found = true;
             const auto& size = c.screens[std::size_t(c.touch_screen)];
             REQUIRE(tx >= 0.0f && ty >= 0.0f && tx < float(size.width) && ty < float(size.height));
+            float near_x = -1.0f, near_y = -1.0f;
+            REQUIRE(drawable_point_to_nearest_touch(c, window, width, height, float(x) + 0.5f, float(y) + 0.5f, &near_x, &near_y));
+            REQUIRE(near_x == tx && near_y == ty);
             float back_x = 0.0f, back_y = 0.0f;
             REQUIRE(touch_to_drawable_point(c, window, width, height, tx, ty, &back_x, &back_y));
             REQUIRE(std::fabs(back_x - float(x) - 0.5f) < 0.01f && std::fabs(back_y - float(y) - 0.5f) < 0.01f);
@@ -106,6 +135,8 @@ bool pointer(TwoScreenConfig c, int width, int height) {
         REQUIRE(found == shows);
         float ignored = 0.0f;
         REQUIRE(touch_to_drawable_point(c, window, width, height, 1.0f, 1.0f, &ignored, &ignored) == shows);
+        REQUIRE(drawable_point_to_nearest_touch(c, window, width, height, -9.0f, 1.0f, &ignored, &ignored) == shows);
+        REQUIRE(!drawable_point_to_nearest_touch(c, window, 0, 0, 0.0f, 0.0f, &ignored, &ignored));
         REQUIRE(!drawable_point_to_touch(c, window, 0, 0, 0.0f, 0.0f, &ignored, &ignored));
         REQUIRE(!drawable_point_to_touch(c, window, width, height, -1.0f, 1.0f, &ignored, &ignored));
     }
@@ -115,13 +146,17 @@ bool pointer(TwoScreenConfig c, int width, int height) {
 bool pointers() {
     // A whole scale, scales that are not whole, a smaller drawable, and bars on either side.
     constexpr ScreenSize kDrawables[]{{800, 960}, {613, 377}, {377, 613}, {211, 173}, {1023, 331}};
-    for (const auto& screens : {kWide, kEqual})
+    for (const auto& screens : {kWide, kEqual, kTelevision, kLargeTelevision})
         for (const auto& drawable : kDrawables)
             for (const auto fit : {ScreenFit::Contain, ScreenFit::Integer}) {
                 auto c = config(screens, TwoScreenMode::Stacked);
                 c.fit = fit;
                 REQUIRE(pointer(c, drawable.width, drawable.height));
                 c.gap = 32;
+                REQUIRE(pointer(c, drawable.width, drawable.height));
+                c.mode = TwoScreenMode::SideBySide;
+                REQUIRE(pointer(c, drawable.width, drawable.height));
+                c.gap = 0;
                 REQUIRE(pointer(c, drawable.width, drawable.height));
                 c.mode = TwoScreenMode::Separate;
                 REQUIRE(pointer(c, drawable.width, drawable.height));
@@ -142,6 +177,12 @@ bool pointers() {
     REQUIRE(!drawable_point_to_touch(c, 0, 800, 960, 400.0f, 479.0f, &x, &y));
     c.gap = 32;  // The gap takes no touch.
     REQUIRE(!drawable_point_to_touch(c, 0, 800, 1024, 400.0f, 500.0f, &x, &y) && drawable_point_to_touch(c, 0, 800, 1024, 400.0f, 544.0f, &x, &y) && x == 160.0f && y == 0.0f);
+    // Side by side: the right screen starts at (1280, 120). A finger that leaves it stays at its edge.
+    c = config(kTelevision, TwoScreenMode::SideBySide);
+    REQUIRE(drawable_point_to_touch(c, 0, 2134, 720, 1280.0f, 120.0f, &x, &y) && x == 0.0f && y == 0.0f);
+    REQUIRE(!drawable_point_to_touch(c, 0, 2134, 720, 1279.0f, 360.0f, &x, &y) && !drawable_point_to_touch(c, 0, 2134, 720, 1700.0f, 119.0f, &x, &y));
+    REQUIRE(drawable_point_to_nearest_touch(c, 0, 2134, 720, 100.0f, 360.0f, &x, &y) && x == 0.0f && y == 240.0f);
+    REQUIRE(drawable_point_to_nearest_touch(c, 0, 2134, 720, 3000.0f, -50.0f, &x, &y) && x > 853.9f && x < 854.0f && y == 0.0f);
     // The touch screen is the inset: only the inset takes touch, over its whole area.
     c = config(kWide, TwoScreenMode::PictureInPicture);
     REQUIRE(!drawable_point_to_touch(c, 0, 400, 240, 100.0f, 100.0f, &x, &y));
