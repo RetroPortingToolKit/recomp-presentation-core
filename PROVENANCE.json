@@ -60,6 +60,18 @@
       ]
     }
   ],
+  "originals": [
+    {
+      "files": [
+        "include/retro_presentation/two_screens.hpp",
+        "tests/two_screens_test.cpp"
+      ],
+      "first_revision": "25e815c102966cafa3d759111af334907c466bf6",
+      "written_for": "https://github.com/mstan/3dsllr (first used there by 3285297)",
+      "donor": "none recorded; it includes layout.hpp, whose donors are above",
+      "extended": "TwoScreenMode::SideBySide and drawable_point_to_nearest_touch, written for wiiullr"
+    }
+  ],
   "changes": [
     "Extracted existing host GL Picture pipeline without SDL/ImGui references",
     "Per-instance GL procedure dispatch and lifecycle callbacks",
@@ -74,6 +86,7 @@
   "licenses": {
     "image_pipeline": "MIT",
     "pacing_header": "MIT (owner grant; historical PolyForm notice retained)",
-    "layout_capture_sdl2": "MIT (Matthew Stanley owner contributions)"
+    "layout_capture_sdl2": "MIT (Matthew Stanley owner contributions)",
+    "two_screens": "MIT (Matthew Stanley owner contributions)"
   }
 }
