@@ -28,6 +28,12 @@ int rp_sdl2_upload(RpSdl2 *, const void *pixels, int pitch);
 int rp_sdl2_copy(RpSdl2 *, SDL_Texture *source, const SDL_Rect *crop,
                   const SDL_Rect *destination, int logical_w, int logical_h,
                   int sharp_factor);
+/* Every source pixel gets the same area of the destination, at any size ratio,
+ * so a picture part that moves by whole source pixels never changes size. Whole
+ * ratios are plain copies. The source must be opaque and use nearest filtering;
+ * without a render target this is an ordinary copy. */
+int rp_sdl2_copy_even(RpSdl2 *, SDL_Texture *source, const SDL_Rect *crop,
+                      const SDL_Rect *destination);
 #ifdef __cplusplus
 }
 #endif
