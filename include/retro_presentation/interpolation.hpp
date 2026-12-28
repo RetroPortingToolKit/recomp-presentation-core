@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 
 namespace retro::presentation {
@@ -68,6 +69,7 @@ public:
         if (number == 1) at_rate_ = a.period && a.period <= enough ? kAtRateMost : 0;
         else if (running) at_rate_ = taken <= enough ? std::min(at_rate_ + 1, kAtRateMost) : std::max(at_rate_ - 4, 0);
         if (a.at_once || at_rate_ >= kAtRate) {
+            if (running && !a.at_once && a.period > enough) unplanned_ += lasts(a.period) - 1; // it says of itself that it is slower
             left_out_ += queue_.size();
             queue_.clear();
             slot_ = base_ = 0;
@@ -76,11 +78,15 @@ public:
             return number;
         }
 
-        // How far the source has gone on: by whole periods if it keeps to them, as each single step has some jitter.
+        // How far the source has gone on: by whole periods if it keeps to them, as each single step has some jitter, and what one
+        // picture is late the next one is early. Not if it is halfway between two, nor if several in a row are off to the same side: then it has another pace.
         std::uint64_t step = a.period ? 0 : steady ? own : 0;
         if (a.period) {
-            const std::uint64_t whole = (taken + a.period / 2) / a.period * a.period;
-            if (whole && (whole > taken ? whole - taken : taken - whole) <= a.period / 4) step = whole;
+            const std::uint64_t whole = std::max<std::uint64_t>((taken + a.period / 2) / a.period, 1) * a.period;
+            const std::uint64_t off = whole > taken ? whole - taken : taken - whole;
+            if (!running || off <= a.period / 4) odd_ = 0;
+            else odd_ = taken > whole ? std::max(odd_, 0) + 1 : std::min(odd_, 0) - 1;
+            step = off <= a.period * 2 / 5 && std::abs(odd_) < kOdd ? whole : steady ? own : 0;
         }
         // When this one was to be finished, by the ones before it. Late ones count for more than early ones: the margin is for those.
         if (!running || !base_ || !step) base_ = a.now;
@@ -93,7 +99,8 @@ public:
         }
         // How many slots a picture lasts: what is begun of one counts whole, so that all that is made for it has its time. It is a matter
         // of the lead, so one long picture does not change it.
-        const std::uint64_t length = std::min(!running ? a.period : step ? step : taken, kLongestPeriod);
+        const std::uint64_t all = !running ? a.period : step ? step : taken, length = std::min(all, kLongestPeriod);
+        const std::uint32_t usual = slots_;
         const std::uint32_t wanted = std::uint32_t(std::clamp<std::uint64_t>((length + spacing_ * 7 / 8 - 1) / spacing_, 1, kMostBetween + 1));
         if (!running || !slots_ || wanted == slots_) { slots_ = wanted; other_ = 0; }
         else if (++other_ >= kOthers) { slots_ = wanted; other_ = 0; }
@@ -116,9 +123,20 @@ public:
         } else if (running) phases = slots_ - 1; // the one before it was shown as it came
         if (!a.blends || taken < kShortestPeriod) phases = 0;
         phases = std::min<std::uint64_t>(phases, kMostBetween);
+        if (running) {
+            const std::uint64_t wants = lasts(std::abs(odd_) >= kOdd ? length : std::max(length, a.period));
+            if (wants > phases + 1) unplanned_ += wants - 1 - phases;
+        }
+        // One that is over before the later picture was even there cannot be shown by any host. So many of them are the source's doing as this
+        // picture has lasted slots more than they do.
+        std::uint64_t gap = usual && all > usual * spacing_ * 5 / 4 && phases + 1 > usual ? phases + 1 - usual : 0;
         const std::uint64_t first = real - phases * spacing_;
         for (std::uint64_t i = 0; i < phases; ++i) {
             const std::uint64_t due = first + i * spacing_;
+            if (a.now > due + spacing_ / 2) {
+                if (gap) { --gap; ++gaps_; } else ++left_out_;
+                continue;
+            }
             queue_.push_back({due, due + spacing_ / 2, number - 1, number, float(i + 1) / float(phases + 1), true});
         }
         finished(number, slot_ = real);
@@ -156,20 +174,29 @@ public:
     // Pictures before this one are needed no more: neither by a frame that waits nor by the next picture. 0: there was none yet.
     std::uint64_t oldest() const { return queue_.empty() ? newest_ : std::min(queue_.front().from, newest_); }
     std::uint64_t newest() const { return newest_; }     // the number of the last one that has arrived
-    std::uint64_t left_out() const { return left_out_; } // frames that were planned and never taken
+    // What a picture has not had of others before it, each of them under one name. left_out: planned, and over before the host came to it, a finished picture that has
+    // been overtaken among them. gaps: over before anybody could have made it, as the source took longer for the later picture than for those before. unplanned:
+    // fewer were planned than the period has room for, as the pictures came too unevenly, have two sizes, or came as fast as they are shown from a
+    // source that says it is slower. A pause (more than 70 ms) and pictures that nothing is ever made of (at_once) count nowhere.
+    std::uint64_t left_out() const { return left_out_; }
+    std::uint64_t gaps() const { return gaps_; }
+    std::uint64_t unplanned() const { return unplanned_; }
     std::uint64_t spacing() const { return spacing_; }
 
 private:
     // kPause: longer than that and it is not the same movement. kLongestPeriod: 20 pictures a second, a little slow.
     static constexpr std::uint64_t kSecond = 1000000000, kPause = 70000000, kShortestPeriod = 11000000, kLongestPeriod = 52000000, kFar = 20000000;
-    static constexpr int kAtRate = 8, kAtRateMost = 16, kOthers = 6;
+    static constexpr int kAtRate = 8, kAtRateMost = 16, kOthers = 6, kOdd = 4;
+    // How many slots a picture of this length has for certain. An eighth: 30 pictures a second on a display of 59.94 have two.
+    std::uint64_t lasts(std::uint64_t length) const { return std::clamp<std::uint64_t>((length + spacing_ / 8) / spacing_, 1, kMostBetween + 1); }
     void finished(std::uint64_t number, std::uint64_t due, bool planned = true) { queue_.push_back({due, 0, number, number, 1.0f, planned}); }
     std::uint64_t spacing_;
     std::deque<InterpolatedFrame> queue_;
-    std::uint64_t last_ = 0, last_source_ = 0, newest_ = 0, left_out_ = 0;
+    std::uint64_t last_ = 0, last_source_ = 0, newest_ = 0, left_out_ = 0, gaps_ = 0, unplanned_ = 0;
     std::uint64_t base_ = 0, slot_ = 0;  // when the newest one was to be finished, and when it is due. 0: the next one begins anew
     std::uint32_t slots_ = 0;            // that a picture lasts, as the lead has it; 0: not known
     int other_ = 0, at_rate_ = 0;        // other_: how many pictures in a row were for another number of slots
+    int odd_ = 0;                        // how many in a row were more than a quarter of a period off, below 0: as they came too soon
 };
 
 // Motion is looked for in pictures of at most so many rows, each texel of which is the average of a square of the finished

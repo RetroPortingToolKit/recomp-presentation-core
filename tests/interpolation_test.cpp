@@ -51,14 +51,22 @@ bool twice() {
 struct Host {
     InterpolationSchedule plan;
     std::uint64_t period, making, now = kStart, late_by = 0;
-    std::vector<std::uint64_t> finished;
+    std::vector<std::uint64_t> finished, swapped; // swapped: by the source's clock
     std::size_t arrived = 0;
+    std::vector<unsigned> between; // how many made ones each picture has had before it
     unsigned shown = 0, made = 0, late = 0;
     Host(std::uint32_t rate, std::uint64_t each, std::uint64_t takes, unsigned pictures) : plan(rate), period(each), making(takes) {
-        for (unsigned i = 0; i < pictures; ++i) finished.push_back(kStart + i * period + 10 * kMs + i * 5 % 9 * kMs);
+        for (unsigned i = 0; i < pictures; ++i) { finished.push_back(kStart + i * period + 10 * kMs + i * 5 % 9 * kMs); swapped.push_back(kStart + (i + 1) * period); }
+        between.resize(pictures);
+    }
+    // The source itself is uneven, and the GPU is not: these are its steps, over and over.
+    Host(std::uint32_t rate, std::uint64_t each, std::uint64_t takes, unsigned pictures, const std::vector<std::uint64_t>& steps) : plan(rate), period(each), making(takes) {
+        std::uint64_t at = kStart;
+        for (unsigned i = 0; i < pictures; at += steps[i++ % steps.size()]) { finished.push_back(at + 10 * kMs); swapped.push_back(at + 6 * kStart); }
+        between.resize(pictures);
     }
     void until(std::uint64_t at) {
-        for (; arrived < finished.size() && finished[arrived] <= at; ++arrived) plan.arrive({finished[arrived], kStart + (arrived + 1) * period, period, true, false, making});
+        for (; arrived < finished.size() && finished[arrived] <= at; ++arrived) plan.arrive({finished[arrived], swapped[arrived], period, true, false, making});
         now = std::max(now, at);
     }
     void run() {
@@ -73,6 +81,7 @@ struct Host {
             until(f.due);
             ++shown;
             made += f.made();
+            if (f.made()) ++between[f.to - 1];
             if (now > f.due + 2 * kMs) { ++late; late_by += now - f.due; }
         }
     }
@@ -87,6 +96,63 @@ bool uneven() {
         std::printf("%u a second of %.0f, uneven: %u shown, %u made, %u late, %llu left out\n", one.rate, 1e9 / double(one.period), host.shown, host.made, host.late, (unsigned long long)host.plan.left_out());
         REQUIRE((host.late + host.plan.left_out()) * 100 <= host.shown && host.shown >= wanted * 0.98 && host.made >= (wanted - pictures) * 0.98);
     }
+    return true;
+}
+
+// The source hands its pictures in unevenly, by its own clock. As long as it keeps its period on average, each picture has as many others before it as with even ones.
+bool uneven_source() {
+    const std::uint64_t each = 33333333;
+    const std::vector<std::vector<std::uint64_t>> keeps = {
+        {42 * kMs, 24666666}, {24666666, 42 * kMs}, {42 * kMs, 42 * kMs, 24666666, 24666666}, {each + 11 * kMs, each, each - 11 * kMs},
+        {each + 7 * kMs, each + 5 * kMs, each - 4 * kMs, each - 8 * kMs}};
+    for (const std::uint32_t rate : {60u, 120u, 240u})
+        for (const auto& steps : keeps) {
+            constexpr unsigned pictures = 600;
+            Host host(rate, each, rate == 240 ? 2 * kMs : 4 * kMs, pictures, steps);
+            host.run();
+            const unsigned usual = rate / 30 - 1;
+            unsigned good = 0;
+            for (unsigned i = 1; i < pictures; ++i) good += host.between[i] == usual;
+            std::printf("%u a second, steps of %.0f and %.0f ms: %u of %u have their %u, %u late, %llu left out, %llu unplanned\n", rate, double(steps[0]) / 1e6, double(steps[1]) / 1e6, good, pictures - 1, usual, host.late,
+                (unsigned long long)host.plan.left_out(), (unsigned long long)host.plan.unplanned());
+            REQUIRE(good * 100 >= (pictures - 1) * 98 && (host.late + host.plan.left_out() + host.plan.unplanned()) * 100 <= host.shown && !host.plan.gaps());
+        }
+    return true;
+}
+// Whatever is missing between two pictures has one name, and only one.
+bool counted() {
+    const std::uint64_t each = 33333333;
+    const auto run = [&](std::vector<std::uint64_t> steps, unsigned pictures) { Host host(60, each, 4 * kMs, pictures, steps); host.run(); return host; };
+    const auto even = run({each}, 300);
+    REQUIRE(even.made == 299 && !even.late && !even.plan.left_out() && !even.plan.gaps() && !even.plan.unplanned());
+    // One picture of the source in fifty is missing: the two places before the next one that nobody could fill are the source's, and the third is filled.
+    std::vector<std::uint64_t> dropped(50, each);
+    dropped.back() = 2 * each;
+    const auto gap = run(dropped, 600);
+    REQUIRE(gap.made == 599 && gap.plan.gaps() == 22 && !gap.plan.left_out() && !gap.plan.unplanned() && !gap.late);
+    // Too uneven for a plan: two come at once, and then nothing for long. Whatever a picture has more than its one, another has less.
+    const auto wild = run({49 * kMs, 17666666}, 300);
+    REQUIRE(wild.plan.unplanned() + wild.plan.left_out() + wild.plan.gaps() + wild.made >= 299 && wild.plan.unplanned() >= 100);
+    // Pictures of two sizes have nothing between them, and a pause is none of all this.
+    Run sizes(60);
+    for (int i = 0; i < 20; ++i) { sizes.picture(each, i != 10); sizes.go(each); }
+    REQUIRE(sizes.plan.unplanned() == 1 && !sizes.plan.gaps() && !sizes.plan.left_out());
+    sizes.go(200 * kMs);
+    sizes.picture(each);
+    REQUIRE(sizes.plan.unplanned() == 1 && !sizes.plan.gaps());
+    // A host that comes late has left something out, and not the source.
+    Run host(120);
+    for (int i = 0; i < 10; ++i) { host.picture(each); host.go(each); }
+    host.picture(each);
+    InterpolatedFrame f;
+    while (host.plan.next(host.now + 25 * kMs, f)) {}
+    REQUIRE(host.plan.left_out() && !host.plan.gaps() && !host.plan.unplanned());
+    // It says that it is slow, and is as fast as what is shown.
+    Run fast(60);
+    for (int i = 0; i < 40; ++i) { fast.picture(16666667, true, each); fast.go(16666667); }
+    REQUIRE(fast.plan.unplanned() >= 32);
+    // Many between: that a period is no whole number of slots is no loss.
+    for (const std::uint32_t rate : {120u, 144u, 165u, 240u, 360u}) { Run many(rate); for (int i = 0; i < 300; ++i) { many.picture(each); many.go(each); } REQUIRE(!many.plan.unplanned() && !many.plan.gaps()); }
     return true;
 }
 
@@ -239,7 +305,7 @@ bool shaders() {
 }  // namespace
 
 int main() {
-    const bool good = twice() && uneven() && grid() && many() && at_rate() && pauses() && behind() && shaders();
+    const bool good = twice() && uneven() && uneven_source() && counted() && grid() && many() && at_rate() && pauses() && behind() && shaders();
     if (good) std::puts("interpolation schedule: ok");
     return good ? 0 : 1;
 }

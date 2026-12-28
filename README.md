@@ -27,7 +27,8 @@ The host owns its windows and draws.
 `interpolation.hpp` plans pictures between the finished ones of a source that is slower than
 the host's display: which are made, how far they lie between two finished ones, and when each is due.
 It has no thread, no device and no clock of its own, and never holds the source up. A picture between
-two others is due 8 ms after the later one is finished, or more if the host says that it needs more. Headers that
+two others is due 8 ms after the later one is finished, or more if the host says that it needs more. Each one that is
+missing is counted under one name: left out by the host, a gap of the source, or never planned. Headers that
 nobody includes cost nothing: no other part of the library uses it. `interpolation_glsl.hpp` has the
 passes that make such a picture out of two finished ones, as Vulkan GLSL for a host that draws them.
 Both follow the GameCube engine's scanout interpolation, by the same author; `PROVENANCE.json` names it.
