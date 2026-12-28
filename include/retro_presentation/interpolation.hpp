@@ -33,6 +33,7 @@ public:
         std::uint64_t source = 0; // the source's own clock for the same picture, in nanoseconds, if it has one: it does not have the host's jitter. 0: none
         std::uint64_t period = 0; // what the source says that it needs for one picture. 0: it does not say
         bool blends = true;       // whether it can be mixed with the picture before it: they have one size and one place
+        bool at_once = false;     // nothing is ever made of pictures like this one, so it need not wait for the next: shown now
     };
     // A picture is finished. Returns its number; the first one is 1.
     std::uint64_t arrive(const Arrival& a) {
@@ -52,7 +53,7 @@ public:
         const std::uint64_t enough = spacing_ * 9 / 8;
         if (number == 1) at_rate_ = a.period && a.period <= enough ? kAtRateMost : 0;
         else if (running) at_rate_ = taken <= enough ? std::min(at_rate_ + 1, kAtRateMost) : std::max(at_rate_ - 4, 0);
-        if (at_rate_ >= kAtRate) {
+        if (a.at_once || at_rate_ >= kAtRate) {
             left_out_ += queue_.size();
             queue_.clear();
             credit_ = 0;

@@ -89,6 +89,13 @@ bool pauses() {
     int made = 0;
     for (const auto& f : run.shown) if (f.made()) { ++made; REQUIRE(f.to % 2 == 1); }
     REQUIRE(made == 4);
+    // Pictures that nothing is made of do not wait for the next one, and the first other one after them is on a grid again.
+    Run plain(60);
+    for (int i = 0; i < 5; ++i) { const auto now = plain.now; plain.plan.arrive({now, plain.source, 33333333, true, true}); plain.go(33333333); REQUIRE(plain.shown.size() == std::size_t(i + 1) && plain.shown.back().due == now); }
+    plain.picture(33333333);
+    REQUIRE(plain.plan.waiting());
+    plain.go(33333333);
+    REQUIRE(!plain.shown.back().made() && plain.shown.back().to == 6 && plain.shown.back().due > plain.now - 33333333);
     // The source stands still: the last picture that waits is shown at once, and nothing is made across the gap.
     for (const std::uint32_t rate : {60u, 120u}) {
         Run still(rate);
