@@ -24,6 +24,13 @@ pointer back to the touch screen, or to the nearest place on it for a finger tha
 slid off. An inset blocks touch on the screen beneath it.
 The host owns its windows and draws.
 
+`interpolation.hpp` plans pictures between the finished ones of a source that is slower than
+the host's display: which are made, how far they lie between two finished ones, and when each is due.
+It has no thread, no device and no clock of its own, and never holds the source up. Headers that
+nobody includes cost nothing: no other part of the library uses it. `interpolation_glsl.hpp` has the
+passes that make such a picture out of two finished ones, as Vulkan GLSL for a host that draws them.
+Both follow the GameCube engine's scanout interpolation, by the same author; `PROVENANCE.json` names it.
+
 `capture.h` provides SMS/Game Gear's nearest ARGB capture fit, including crop
 stride, opaque alpha and centered black bars.
 
