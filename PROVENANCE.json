@@ -79,7 +79,7 @@
       ],
       "written_for": "a Wii U engine, the consumer that first used it",
       "donor": "https://github.com/RetroPortingToolKit/gc-wii-core at 4b4b0c65a1230ca871231a6c9d2b344bdcbf0d05, native/gx/scanout_interpolation.inc (git blob 74c0a0018cddf14d48fcc5a711bf1a42851a1061, SPDX MIT, Matthew Stanley): the times, the three passes and all their thresholds",
-      "changed": "WGSL compute became GLSL fragment shaders; motion is looked for in reduced pictures; the plan is apart from the device and the clock; a source at the wanted rate is passed on at once; late finished pictures give way to newer ones"
+      "changed": "WGSL compute became GLSL fragment shaders; motion is looked for in reduced pictures; the plan is apart from the device and the clock; a source at the wanted rate is passed on at once; late finished pictures give way to newer ones; one plan for all rates: a stated margin after a picture is finished instead of a part of its period, a grid that follows the source by small steps, and a spacing that can change with the display"
     }
   ],
   "changes": [

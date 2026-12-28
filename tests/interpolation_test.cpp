@@ -10,7 +10,7 @@
 using namespace retro::presentation;
 #define REQUIRE(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return false;}}while(0)
 namespace {
-constexpr std::uint64_t kStart = 1000000000, kMs = 1000000;
+constexpr std::uint64_t kStart = 1000000000, kMs = 1000000, kMargin = InterpolationSchedule::kMargin;
 using Frames = std::vector<InterpolatedFrame>;
 // A source of so many pictures a second and a host that takes each frame at the time it is due.
 struct Run {
@@ -36,12 +36,106 @@ bool twice() {
     REQUIRE(run.shown.size() == 599 && !run.plan.left_out() && !run.plan.waiting() && run.plan.oldest() == 300);
     for (std::size_t i = 0; i < run.shown.size(); ++i) {
         const auto& f = run.shown[i];
-        REQUIRE(f.made() == (i % 2 == 1) && f.to == (i + 1) / 2 + 1 && f.from == (f.made() ? f.to - 1 : f.to) && f.time == (f.made() ? 0.5f : 1.0f));
-        if (i) REQUIRE(f.due - run.shown[i - 1].due == run.plan.spacing());
-        // What the player waits longer for is a slot and a quarter at most, give or take half of one for the grid.
-        if (!f.made()) { const auto later = f.due - came[f.to - 1]; REQUIRE(later >= 12 * kMs && later <= 30 * kMs); }
+        REQUIRE(f.made() == (i % 2 == 1) && f.to == (i + 1) / 2 + 1 && f.from == (f.made() ? f.to - 1 : f.to) && f.time == (f.made() ? 0.5f : 1.0f) && f.planned);
+        // Two slots are not quite a thirtieth of a second in whole nanoseconds, and the grid follows.
+        if (i) { const auto step = f.due - run.shown[i - 1].due, slot = run.plan.spacing(); REQUIRE(step >= slot && step - slot <= 10); }
+        // What the player waits longer for is one slot and the margin, and all of that is there for whoever makes the one between.
+        const auto later = f.due - came[f.to - 1], all = kMargin + (f.made() ? 0 : run.plan.spacing());
+        REQUIRE(later + 100 >= all && later <= all + 100);
     }
-    REQUIRE(run.shown[0].due - kStart == 20833334);
+    return true;
+}
+
+// A host as it is: a picture is finished when the GPU is through with it, 10 ms after it was handed in and up to 8 ms later than that
+// without any order; making one between takes its time too, and nothing else is made meanwhile.
+struct Host {
+    InterpolationSchedule plan;
+    std::uint64_t period, making, now = kStart, late_by = 0;
+    std::vector<std::uint64_t> finished;
+    std::size_t arrived = 0;
+    unsigned shown = 0, made = 0, late = 0;
+    Host(std::uint32_t rate, std::uint64_t each, std::uint64_t takes, unsigned pictures) : plan(rate), period(each), making(takes) {
+        for (unsigned i = 0; i < pictures; ++i) finished.push_back(kStart + i * period + 10 * kMs + i * 5 % 9 * kMs);
+    }
+    void until(std::uint64_t at) {
+        for (; arrived < finished.size() && finished[arrived] <= at; ++arrived) plan.arrive({finished[arrived], kStart + (arrived + 1) * period, period, true, false, making});
+        now = std::max(now, at);
+    }
+    void run() {
+        for (;;) {
+            InterpolatedFrame f;
+            if (!plan.next(now, f)) {
+                if (arrived == finished.size()) return;
+                until(finished[arrived]);
+                continue;
+            }
+            until(now + (f.made() ? making : 0));
+            until(f.due);
+            ++shown;
+            made += f.made();
+            if (now > f.due + 2 * kMs) { ++late; late_by += now - f.due; }
+        }
+    }
+};
+bool uneven() {
+    struct Case { std::uint32_t rate; std::uint64_t period, making; } all[] = {{60, 33333333, 4 * kMs}, {120, 33333333, 4 * kMs}, {144, 33333333, 3 * kMs}, {240, 33333333, 2 * kMs}, {120, 16666667, 4 * kMs}, {60, 50000000, 4 * kMs}};
+    for (const auto& one : all) {
+        constexpr unsigned pictures = 600;
+        Host host(one.rate, one.period, one.making, pictures);
+        host.run();
+        const double wanted = double(one.period) * pictures / 1e9 * one.rate;
+        std::printf("%u a second of %.0f, uneven: %u shown, %u made, %u late, %llu left out\n", one.rate, 1e9 / double(one.period), host.shown, host.made, host.late, (unsigned long long)host.plan.left_out());
+        REQUIRE((host.late + host.plan.left_out()) * 100 <= host.shown && host.shown >= wanted * 0.98 && host.made >= (wanted - pictures) * 0.98);
+    }
+    return true;
+}
+
+// How long after its later picture was finished the first one between two is due.
+std::vector<std::int64_t> room(const Frames& shown, const std::vector<std::uint64_t>& came) {
+    std::vector<std::int64_t> out(came.size(), -1);
+    for (const auto& f : shown) if (f.made() && out[f.to - 1] < 0) out[f.to - 1] = std::int64_t(f.due) - std::int64_t(came[f.to - 1]);
+    return out;
+}
+bool grid() {
+    const auto near = [](std::int64_t is, std::uint64_t wanted, std::int64_t by) { return is >= std::int64_t(wanted) - by && is <= std::int64_t(wanted) + by; };
+    // The first picture was 8 ms early, or 8 ms late, for all that follow: the margin is what it is to be after a while, and no step is seen.
+    for (const bool early : {true, false}) {
+        Run run(60);
+        std::vector<std::uint64_t> came;
+        if (!early) run.now += 8 * kMs;
+        for (int i = 0; i < 400; ++i) { came.push_back(run.now); run.picture(33333333); if (!i) { if (early) run.now += 8 * kMs; else run.now -= 8 * kMs; } run.go(33333333); }
+        const auto all = room(run.shown, came);
+        REQUIRE(near(all[399], kMargin, 100000) && run.shown.size() == 799 && !run.plan.left_out());
+        if (early) REQUIRE(near(all[80], kMargin, 100000)); // what is late is followed sooner than what is early
+        for (std::size_t i = 1; i < run.shown.size(); ++i) { const auto step = run.shown[i].due - run.shown[i - 1].due, slot = run.plan.spacing(); REQUIRE(step + kMs >= slot && step <= slot + kMs); }
+    }
+    // A source that gets slower than it says: the lead grows with it, once.
+    Run slow(60);
+    std::vector<std::uint64_t> came;
+    for (int i = 0; i < 60; ++i) { const std::uint64_t period = i < 20 ? 33333333 : 50000000; came.push_back(slow.now); slow.picture(period, true, 33333333); slow.go(period); }
+    const auto all = room(slow.shown, came);
+    for (int i = 40; i < 60; ++i) REQUIRE(near(all[i], kMargin, 100000));
+    REQUIRE(slow.shown[slow.shown.size() - 3].made() && slow.shown[slow.shown.size() - 2].made() && slow.plan.left_out() <= 8);
+    // A host that needs longer for making one has more time for it, up to a limit.
+    for (const std::uint64_t needs : {9 * kMs, 40 * kMs}) {
+        Run run(60);
+        std::vector<std::uint64_t> when;
+        for (int i = 0; i < 100; ++i) { when.push_back(run.now); run.plan.arrive({run.now, run.source, 33333333, true, false, i < 10 ? 0 : needs}); run.go(33333333); }
+        REQUIRE(near(room(run.shown, when)[5], kMargin, 1000) && near(room(run.shown, when)[99], needs == 9 * kMs ? 13 * kMs : 2 * kMargin, 100000));
+    }
+    // The display has another rate than was thought, or another display is there.
+    Run run(60);
+    std::size_t before = 0;
+    for (int i = 0; i < 120; ++i) {
+        if (i == 40) run.plan.pace(16683350); // 59.94
+        if (i == 80) { before = run.shown.size(); run.plan.pace(8333333); }
+        run.picture(33333333);
+        run.go(33333333);
+    }
+    for (std::size_t i = 100; i < before; ++i) { const auto step = run.shown[i].due - run.shown[i - 1].due; REQUIRE(step >= 16683350 - kMs && step <= 16683350 + kMs && run.shown[i].made() != run.shown[i - 1].made()); }
+    unsigned between = 0;
+    for (const auto& f : run.shown) between += f.made() && f.to == 110;
+    REQUIRE(between == 3 && before == 159);
     return true;
 }
 
@@ -71,7 +165,7 @@ bool many() {
 bool at_rate() {
     // A source that has all the pictures itself: each at once, and none made. A late one is no reason to change that.
     Run run(60);
-    for (int i = 0; i < 40; ++i) { const auto now = run.now; run.picture(16666667); run.go(i == 20 ? 33333333 : 16666667); REQUIRE(run.shown.size() == std::size_t(i + 1) && run.shown.back().due == now && !run.shown.back().made()); }
+    for (int i = 0; i < 40; ++i) { const auto now = run.now; run.picture(16666667); run.go(i == 20 ? 33333333 : 16666667); REQUIRE(run.shown.size() == std::size_t(i + 1) && run.shown.back().due == now && !run.shown.back().made() && !run.shown.back().planned); }
     // It gets slower, for good: then there is something between. And back.
     for (int i = 0; i < 10; ++i) { run.picture(33333333, true, 16666667); run.go(33333333); }
     REQUIRE(run.shown[run.shown.size() - 2].made());
@@ -104,8 +198,7 @@ bool pauses() {
         REQUIRE(still.plan.waiting() && still.plan.oldest() == 1);
         still.now += 200 * kMs; still.source += 200 * kMs;
         REQUIRE(still.picture(33333333) == 3);
-        // With a grid ahead the new one is due later. Without it is due as well, and then the old one is no use to anybody.
-        if (rate == 60) REQUIRE(still.plan.next(still.now, f) && f.to == 2 && !f.made() && f.due == still.now && still.plan.oldest() == 3);
+        REQUIRE(still.plan.next(still.now, f) && f.to == 2 && !f.made() && f.due == still.now && still.plan.oldest() == 3);
         REQUIRE(still.plan.next(still.now, f) && f.to == 3 && !f.made() && !still.plan.waiting());
     }
     return true;
@@ -146,7 +239,7 @@ bool shaders() {
 }  // namespace
 
 int main() {
-    const bool good = twice() && many() && at_rate() && pauses() && behind() && shaders();
+    const bool good = twice() && uneven() && grid() && many() && at_rate() && pauses() && behind() && shaders();
     if (good) std::puts("interpolation schedule: ok");
     return good ? 0 : 1;
 }
