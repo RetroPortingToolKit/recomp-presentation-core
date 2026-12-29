@@ -11,7 +11,7 @@ namespace retro::presentation {
 //
 // kInterpolationReduce     binding 0 a finished picture                      -> RGBA8, size / by, rounded up
 // kInterpolationMotion     0 and 1 the reduced pictures, before and after    -> RGBA16F, a texel for each tile of 8 by 8
-// kInterpolationScene      2 the motion                                      -> RGBA8, one texel: red if the scene has changed
+// kInterpolationScene      2 the motion                                      -> RGBA8, one texel: red for a cut, green for a wipe
 // kInterpolationSynthesize 0 and 1 the finished pictures, 2 motion, 3 scene  -> as the finished pictures
 // All bindings are combined image samplers of set 0, linear and clamped to the edge.
 struct InterpolationConstants { // push constants of the fragment stage
@@ -50,21 +50,6 @@ inline constexpr char kInterpolationMotion[] = RETRO_INTERPOLATION_HEAD
     " }\n"
     " return error/9.0;\n"
     "}\n"
-    // During a wipe, one layer is uncovered over another. The two flanks stay in place,
-    // and contrast is gained or lost across the strip. A moving glyph normally has both a
-    // leading and a trailing edge. Warping a wipe instead tears the strokes off the letters.
-    "bool wipe(ivec2 p){\n"
-    " vec2 energy=vec2(0.0),flanks=vec2(0.0);\n"
-    " for(int y=-4;y<=4;y++)for(int x=-4;x<=4;x++){\n"
-    "  ivec2 q=bounded(p+ivec2(x,y)*ivec2(abs(x)==4?10:6,abs(y)==4?10:6));\n"
-    "  float d=luma(texelFetch(after,q,0).rgb-texelFetch(before,q,0).rgb);\n"
-    "  float change=max(0.0,abs(d)-0.02);\n"
-    "  if(abs(x)==4)flanks.x+=change;if(abs(y)==4)flanks.y+=change;\n"
-    "  energy+=d>0.0?vec2(change,0.0):vec2(0.0,change);\n"
-    " }\n"
-    " float strong=max(energy.x,energy.y);\n"
-    " return strong>0.2 && min(energy.x,energy.y)<0.04*strong && min(flanks.x,flanks.y)<0.08;\n"
-    "}\n"
     // Measure integer displacements, including odd ones. A coarse search alone can jump over the
     // entire correct match on repeating fine detail. Also check the short camera pans directly.
     "void consider(ivec2 p,ivec2 delta,inout ivec2 best,inout float least){\n"
@@ -91,7 +76,6 @@ inline constexpr char kInterpolationMotion[] = RETRO_INTERPOLATION_HEAD
     // stroke better than itself. Mark fades in the sign of z, preserving both scores for cut detection.
     " float light=max(sums.x,sums.z),dark=min(sums.x,sums.z);\n"
     " bool fade=still>0.015 && dark>=0.25*light && dark-sums.y*sums.y/max(light,1e-6)<=27.0/(255.0*255.0);\n"
-    " if(!fade && still>0.0 && still<0.5)fade=wipe(p);\n"
     " color=fade?vec4(0.0,0.0,-still,least):vec4(0.5*vec2(best),still,least);\n"
     "}\n";
 
@@ -104,7 +88,20 @@ inline constexpr char kInterpolationScene[] = RETRO_INTERPOLATION_HEAD
     "  vec4 m=texelFetch(motion,(ivec2(x,y)*2+1)*dims/16,0);\n"
     "  if(abs(m.z)>0.14)changed++;if(m.w>0.10)unmatched++;\n"
     " }\n"
-    " color=vec4(changed>=36 && unmatched>=25?1.0:0.0,0.0,0.0,1.0);\n"
+    // A curtain moving over a stationary menu can reveal or hide many letters at once.
+    // Decide once for the entire strip. Individual tiles have no way of knowing whether
+    // their stroke moved or disappeared. Exclude scattered motion and ordinary small sprites.
+    " bool wipe=false;\n"
+    " if(changed<=10){\n"
+    "  const ivec2 grid=ivec2(32,24);ivec2 lo=grid,hi=ivec2(-1);int activeTiles=0;\n"
+    "  for(int y=0;y<grid.y;y++)for(int x=0;x<grid.x;x++){\n"
+    "   ivec2 p=ivec2(x,y);vec4 m=texelFetch(motion,(2*p+1)*dims/(2*grid),0);\n"
+    "   if(abs(m.z)>0.04){lo=min(lo,p);hi=max(hi,p);activeTiles++;}\n"
+    "  }\n"
+    "  vec2 span=vec2(hi-lo+1)/vec2(grid);float longer=max(span.x,span.y),shorter=min(span.x,span.y);\n"
+    "  wipe=activeTiles>=5 && longer>=0.25 && shorter<=0.16 && longer>=3.0*shorter;\n"
+    " }\n"
+    " color=vec4(changed>=36 && unmatched>=25?1.0:0.0,wipe?1.0:0.0,0.0,1.0);\n"
     "}\n";
 
 // Both pictures moved to the same moment and mixed, as far as the motion can be trusted at that pixel. Where it
@@ -128,7 +125,9 @@ inline constexpr char kInterpolationSynthesize[] = RETRO_INTERPOLATION_HEAD
     "}\n"
     "void main(){\n"
     " ivec2 p=ivec2(gl_FragCoord.xy);vec4 a=texelFetch(before,p,0),b=texelFetch(after,p,0),nearest=c.time>0.5?b:a;\n"
-    " if(texelFetch(scene,ivec2(0),0).r>0.5){color=nearest;return;}\n"
+    " vec2 transition=texelFetch(scene,ivec2(0),0).rg;\n"
+    " if(transition.r>0.5){color=nearest;return;}\n"
+    " if(transition.g>0.5){color=mix(a,b,c.time);return;}\n"
     " vec2 scale=1.0/vec2(c.size),uv=(vec2(p)+0.5)*scale;\n"
     " vec2 tile=(vec2(p)+0.5)/(8.0*float(c.by))-0.5;\n"
     " ivec2 last=textureSize(motion,0)-1;\n"
