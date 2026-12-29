@@ -6,8 +6,8 @@ namespace retro::presentation {
 
 // Pictures between two finished ones, out of these two alone: no depth, no motion of the source, no word about what is a HUD.
 // The method and its numbers are those of the GameCube engine (gc-wii-core, native/gx/scanout_interpolation.inc, the same
-// author and license), as fragment shaders for Vulkan GLSL 450, each drawn over a whole target. Two things differ: motion is looked for in
-// reduced pictures (interpolation_reduction), and so it is applied to the finished ones times that number.
+// author and license), as fragment shaders for Vulkan GLSL 450, each drawn over a whole target. Motion is measured in reduced
+// pictures (interpolation_reduction) and scaled back up. A uniform change in brightness is handled as a fade.
 //
 // kInterpolationReduce     binding 0 a finished picture                      -> RGBA8, size / by, rounded up
 // kInterpolationMotion     0 and 1 the reduced pictures, before and after    -> RGBA16F, a texel for each tile of 8 by 8
@@ -32,7 +32,7 @@ inline constexpr char kInterpolationReduce[] = RETRO_INTERPOLATION_HEAD
     " color=vec4(sum/float(c.by*c.by),1.0);\n"
     "}\n";
 
-// Half of the way from the one picture to the other in xy, how much differs without any motion in z, and with this one in w.
+// Half of the way from the one picture to the other in xy, the difference without motion in abs(z), and the best score in w.
 // Of two equally good ones the smaller counts, so what stands still, as a HUD does, stays sharp.
 inline constexpr char kInterpolationMotion[] = RETRO_INTERPOLATION_HEAD
     "layout(set=0,binding=0) uniform sampler2D before;\n"
@@ -40,19 +40,21 @@ inline constexpr char kInterpolationMotion[] = RETRO_INTERPOLATION_HEAD
     "ivec2 dims;\n"
     "ivec2 bounded(ivec2 p){return clamp(p,ivec2(0),dims-1);}\n"
     "float luma(vec3 rgb){return dot(rgb,vec3(0.2126,0.7152,0.0722));}\n"
-    "float error_at(ivec2 p,ivec2 h){\n"
-    " float error=0.0;\n"
+    "float error_at(ivec2 p,ivec2 h,out vec3 sums){\n"
+    " float error=0.0;sums=vec3(0.0);\n"
     " for(int y=-3;y<=3;y+=3)for(int x=-3;x<=3;x+=3){\n"
     "  ivec2 q=p+ivec2(x,y);\n"
-    "  vec3 differs=abs(texelFetch(before,bounded(q-h),0).rgb-texelFetch(after,bounded(q+h),0).rgb);\n"
+    "  vec3 a=texelFetch(before,bounded(q-h),0).rgb,b=texelFetch(after,bounded(q+h),0).rgb;\n"
+    "  sums+=vec3(dot(a,a),dot(a,b),dot(b,b));vec3 differs=abs(a-b);\n"
     "  error+=luma(differs)+0.25*max(max(differs.r,differs.g),differs.b);\n"
     " }\n"
     " return error/9.0;\n"
     "}\n"
+    "float error_at(ivec2 p,ivec2 h){vec3 unused;return error_at(p,h,unused);}\n"
     "float cost(ivec2 h){return 0.0025*float(abs(h.x)+abs(h.y));}\n"
     "void main(){\n"
     " dims=textureSize(after,0);ivec2 p=bounded(ivec2(gl_FragCoord.xy)*8+4),best=ivec2(0);\n"
-    " float still=error_at(p,best),least=still;\n"
+    " vec3 sums;float still=error_at(p,best,sums),least=still;\n"
     " if(still>0.015){\n"
     "  for(int y=-8;y<=8;y+=4)for(int x=-8;x<=8;x+=4){\n"
     "   ivec2 h=ivec2(x,y);float score=error_at(p,h)+cost(h);\n"
@@ -66,7 +68,12 @@ inline constexpr char kInterpolationMotion[] = RETRO_INTERPOLATION_HEAD
     "   }\n"
     "  }\n"
     " }\n"
-    " color=vec4(vec2(best),still,least);\n"
+    // In a fade the nine RGB samples at rest agree up to one gain. Fit the darker patch to the brighter
+    // one and allow an RMS error of one 8-bit level. A darkening glyph can otherwise match a different
+    // stroke better than itself. Mark fades in the sign of z, preserving both scores for cut detection.
+    " float light=max(sums.x,sums.z),dark=min(sums.x,sums.z);\n"
+    " bool fade=still>0.015 && dark>=0.25*light && dark-sums.y*sums.y/max(light,1e-6)<=27.0/(255.0*255.0);\n"
+    " color=fade?vec4(0.0,0.0,-still,least):vec4(vec2(best),still,least);\n"
     "}\n";
 
 // Another scene: of 64 places most have changed, and too many are nowhere to be found in the other picture.
@@ -76,7 +83,7 @@ inline constexpr char kInterpolationScene[] = RETRO_INTERPOLATION_HEAD
     " ivec2 dims=textureSize(motion,0);int changed=0,unmatched=0;\n"
     " for(int y=0;y<8;y++)for(int x=0;x<8;x++){\n"
     "  vec4 m=texelFetch(motion,(ivec2(x,y)*2+1)*dims/16,0);\n"
-    "  if(m.z>0.14)changed++;if(m.w>0.10)unmatched++;\n"
+    "  if(abs(m.z)>0.14)changed++;if(m.w>0.10)unmatched++;\n"
     " }\n"
     " color=vec4(changed>=36 && unmatched>=25?1.0:0.0,0.0,0.0,1.0);\n"
     "}\n";
@@ -94,6 +101,7 @@ inline constexpr char kInterpolationSynthesize[] = RETRO_INTERPOLATION_HEAD
     " if(texelFetch(scene,ivec2(0),0).r>0.5){color=nearest;return;}\n"
     " vec2 center=vec2(p)+0.5,scale=1.0/vec2(c.size);\n"
     " vec4 m=textureLod(motion,center/(8.0*float(c.by)*vec2(textureSize(motion,0))),0.0);vec2 way=2.0*float(c.by)*m.xy;\n"
+    " if(m.z<0.0){color=mix(a,b,c.time);return;}\n"
     " vec4 from=textureLod(before,(center-c.time*way)*scale,0.0),to=textureLod(after,(center+(1.0-c.time)*way)*scale,0.0);\n"
     " vec3 differs=abs(a.rgb-b.rgb);float still=max(max(differs.r,differs.g),differs.b),mismatch=luma(abs(from.rgb-to.rgb));\n"
     " float trust=smoothstep(0.018,0.055,still)*(1.0-smoothstep(0.05,0.13,m.w))*(1.0-smoothstep(0.055,0.20,mismatch));\n"
