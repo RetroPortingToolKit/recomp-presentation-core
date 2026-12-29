@@ -50,6 +50,21 @@ inline constexpr char kInterpolationMotion[] = RETRO_INTERPOLATION_HEAD
     " }\n"
     " return error/9.0;\n"
     "}\n"
+    // During a wipe, one layer is uncovered over another. The two flanks stay in place,
+    // and contrast is gained or lost across the strip. A moving glyph normally has both a
+    // leading and a trailing edge. Warping a wipe instead tears the strokes off the letters.
+    "bool wipe(ivec2 p){\n"
+    " vec2 energy=vec2(0.0),flanks=vec2(0.0);\n"
+    " for(int y=-4;y<=4;y++)for(int x=-4;x<=4;x++){\n"
+    "  ivec2 q=bounded(p+ivec2(x,y)*ivec2(abs(x)==4?10:6,abs(y)==4?10:6));\n"
+    "  float d=luma(texelFetch(after,q,0).rgb-texelFetch(before,q,0).rgb);\n"
+    "  float change=max(0.0,abs(d)-0.02);\n"
+    "  if(abs(x)==4)flanks.x+=change;if(abs(y)==4)flanks.y+=change;\n"
+    "  energy+=d>0.0?vec2(change,0.0):vec2(0.0,change);\n"
+    " }\n"
+    " float strong=max(energy.x,energy.y);\n"
+    " return strong>0.2 && min(energy.x,energy.y)<0.04*strong && min(flanks.x,flanks.y)<0.08;\n"
+    "}\n"
     // Measure integer displacements, including odd ones. A coarse search alone can jump over the
     // entire correct match on repeating fine detail. Also check the short camera pans directly.
     "void consider(ivec2 p,ivec2 delta,inout ivec2 best,inout float least){\n"
@@ -76,6 +91,7 @@ inline constexpr char kInterpolationMotion[] = RETRO_INTERPOLATION_HEAD
     // stroke better than itself. Mark fades in the sign of z, preserving both scores for cut detection.
     " float light=max(sums.x,sums.z),dark=min(sums.x,sums.z);\n"
     " bool fade=still>0.015 && dark>=0.25*light && dark-sums.y*sums.y/max(light,1e-6)<=27.0/(255.0*255.0);\n"
+    " if(!fade && still>0.0 && still<0.5)fade=wipe(p);\n"
     " color=fade?vec4(0.0,0.0,-still,least):vec4(0.5*vec2(best),still,least);\n"
     "}\n";
 
@@ -125,9 +141,15 @@ inline constexpr char kInterpolationSynthesize[] = RETRO_INTERPOLATION_HEAD
     "  vec2 d=2.0*float(c.by)*m.xy*scale;\n"
     "  if(m.z<=m.w || all(equal(d,way)))continue;\n"
     "  vec2 dist=vec2(at)-tile;\n"
-    "  float score=patchError(uv,d,scale)+0.35*m.w+0.018*dot(dist,dist);\n"
-    "  if(score<least){way=d;least=score;}\n"
+    // Two patches of background can match perfectly across a small fast object, cutting a
+    // hole right through it. Check that the displacement also transports the source pixels
+    // at this location. Prefer holding a detail to matching the background through it.
+    "  float forward=difference(uv+c.time*d,d),backward=difference(uv-(1.0-c.time)*d,d);\n"
+    "  float lost=mix(forward,backward,c.time);\n"
+    "  float score=patchError(uv,d,scale)+0.35*m.w+0.018*dot(dist,dist)+0.25*lost;\n"
+    "  if(lost<0.35 && score<least){way=d;least=score;}\n"
     " }\n"
+    " if(all(equal(way,vec2(0.0))) && least>0.04){color=nearest;return;}\n"
     " vec4 from=textureLod(before,uv-c.time*way,0.0),to=textureLod(after,uv+(1.0-c.time)*way,0.0);\n"
     " vec4 warped=c.time>0.5?to:from;\n"
     " color=mix(mix(from,to,c.time),warped,smoothstep(0.04,0.13,least));\n"
