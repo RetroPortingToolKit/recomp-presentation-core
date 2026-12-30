@@ -67,6 +67,13 @@ API is `retro_presentation/presentation.hpp`. This source package is intended fo
 the existing Retro-Runtime/recomp-ui host boundary. Guest GPU commands, game
 shaders, device timing and simulation scheduling remain engine-owned.
 
+`retro_presentation/frame_motion.h` makes pictures between a title's own from the
+finished ones, for hosts whose title runs slower than the display. It holds the
+timing and cut rules (C99) and the shader steps as text for GLSL and HLSL; the host
+owns images, passes and presentation. A host that cannot run it shows the title's
+pictures unchanged. Its tests replay recorded cadences, run the steps on known
+motion in OpenGL and compile them as HLSL shader model 4 and 5.
+
 The tests cover geometry, frame ownership, independent sessions, reset/reopen,
 capture, portable fallback, rational pacing and invalid rates. The Windows test
 creates an unseen, nonactivating WGL window and checks real upload, framebuffer

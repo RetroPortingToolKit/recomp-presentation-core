@@ -58,6 +58,28 @@
           "sha256": "ef453fda74c7b79766b03efc5780e28b550f4c0572d588d1de986c40750b53ff"
         }
       ]
+    },
+    {
+      "repository": "https://github.com/mstan/psxrecomp",
+      "revision": "2bcdc4e535828cb179a6840e3992d3533ae53a98",
+      "files": [
+        {
+          "path": "runtime/src/scanout_motion.inc",
+          "git_blob": "7d39f136653013dbbd99c1f55f8bddba3ef97571",
+          "sha256": "4b89d10649da8802832d68d3baff7bccbb381fbc22f4ffcd403760f88b242329"
+        }
+      ]
+    },
+    {
+      "repository": "https://github.com/RetroPortingToolKit/gc-wii-core",
+      "revision": "4b4b0c65a1230ca871231a6c9d2b344bdcbf0d05",
+      "files": [
+        {
+          "path": "native/gx/scanout_interpolation.inc",
+          "git_blob": "74c0a0018cddf14d48fcc5a711bf1a42851a1061",
+          "sha256": "3f12563d0d82e77d12339264025b44d6c187904027f6f1686cc169eab166e6da"
+        }
+      ]
     }
   ],
   "changes": [
@@ -69,11 +91,13 @@
     "Retain qualified7603107 host pacing profiles in canonical provider",
     "Move GBA exact/adaptive/integer layouts, pointer mapping and sharp prescale into common header",
     "Move SDL2 upload/sharp texture ownership, geometry caching and allocation halving into borrowed-renderer backend",
-    "Move SMS/Game Gear ARGB capture fit unchanged; keep game/window/UI/clear/present/pacing in adapters"
+    "Move SMS/Game Gear ARGB capture fit unchanged; keep game/window/UI/clear/present/pacing in adapters",
+    "Frame motion: search, neighbour agreement, standing-artwork protection, first cut test and cadence lock adapted from both scanout files; slots before the due time, RGBA8 images with at most three inputs per step, the second cut test and 2D taken from the newer picture are new"
   ],
   "licenses": {
     "image_pipeline": "MIT",
     "pacing_header": "MIT (owner grant; historical PolyForm notice retained)",
-    "layout_capture_sdl2": "MIT (Matthew Stanley owner contributions)"
+    "layout_capture_sdl2": "MIT (Matthew Stanley owner contributions)",
+    "frame_motion": "MIT (SPDX header of both donor files; Matthew Stanley contributions; the donor repositories' aggregate licenses differ)"
   }
 }
