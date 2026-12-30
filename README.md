@@ -8,9 +8,31 @@ aspect/integer/DPI geometry, sharp-bilinear prescaling, mipmap reuse and explici
 snapshot observers. The rational host pacing header comes from Genesis; its
 clocks never advance guest simulation.
 
+The aspect.hpp header separates the display shape of the original picture
+from the width exposed by a wider camera. Use expanded_aspect(target, base,
+reference) for projection and visibility. Fit the physical target at presentation.
+A target narrower than the base adds no columns. Fit the base with borders
+in that case and for scenes that cannot expand.
+
 `layout.hpp` provides exact reduced-aspect, rounded adaptive fit and integer fit
 with proportional downscale, inverse pointer mapping and sharp prescale selection.
 These retain the GBA adapter's existing geometry policies as explicit functions.
+`two_screens.hpp` places the two screens of one console, of any two sizes: stacked
+or side by side with an optional gap, one inset in a corner of the other, or in separate windows.
+It gives the rectangles to draw, in order and with the inset's opacity, and maps a
+pointer back to the touch screen, or to the nearest place on it for a finger that has
+slid off. An inset blocks touch on the screen beneath it.
+The host owns its windows and draws.
+
+`interpolation.hpp` plans pictures between the finished ones of a source that is slower than
+the host's display: which are made, how far they lie between two finished ones, and when each is due.
+It has no thread, no device and no clock of its own, and never holds the source up. A picture between
+two others is due 8 ms after the later one is finished, or more if the host says that it needs more. Each one that is
+missing is counted under one name: left out by the host, a gap of the source, or never planned. Headers that
+nobody includes cost nothing: no other part of the library uses it. `interpolation_glsl.hpp` has the
+passes that make such a picture out of two finished ones, as Vulkan GLSL for a host that draws them.
+Both follow the GameCube engine's scanout interpolation, by the same author; `PROVENANCE.json` names it.
+
 `capture.h` provides SMS/Game Gear's nearest ARGB capture fit, including crop
 stride, opaque alpha and centered black bars.
 
@@ -21,7 +43,8 @@ keeps geometry, cropping and capture timing; no presenter or frame pacer is
 required to use either encoder.
 
 The optional `sdl2.h`/`src/sdl2.c` backend borrows an existing SDL2 renderer and
-owns upload texture reuse, bounded allocation halving and a cached sharp target.
+owns upload texture reuse, bounded allocation halving, a cached sharp target and
+an even copy that gives every source pixel the same area at any size ratio.
 Compile that C source into an existing SDL2 host and use the public include
 directory; the base library acquires no SDL dependency. The host retains windows,
 renderer/context lifetime, pixel production/color grading, UI, clear/present and

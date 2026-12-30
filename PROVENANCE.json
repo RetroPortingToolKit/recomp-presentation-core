@@ -84,6 +84,28 @@
       ]
     }
   ],
+  "originals": [
+    {
+      "files": [
+        "include/retro_presentation/two_screens.hpp",
+        "tests/two_screens_test.cpp"
+      ],
+      "first_revision": "25e815c102966cafa3d759111af334907c466bf6",
+      "written_for": "a 3DS engine by the same author, not public (first used there by 3285297)",
+      "donor": "none recorded; it includes layout.hpp, whose donors are above",
+      "extended": "TwoScreenMode::SideBySide and drawable_point_to_nearest_touch, written for a Wii U engine, the consumer that first used them"
+    },
+    {
+      "files": [
+        "include/retro_presentation/interpolation.hpp",
+        "include/retro_presentation/interpolation_glsl.hpp",
+        "tests/interpolation_test.cpp"
+      ],
+      "written_for": "a Wii U engine, the consumer that first used it",
+      "donor": "https://github.com/RetroPortingToolKit/gc-wii-core at 4b4b0c65a1230ca871231a6c9d2b344bdcbf0d05, native/gx/scanout_interpolation.inc (git blob 74c0a0018cddf14d48fcc5a711bf1a42851a1061, SPDX MIT, Matthew Stanley): the times, the three passes and all their thresholds",
+      "changed": "WGSL compute became GLSL fragment shaders; motion is looked for in reduced pictures; the plan is apart from the device and the clock; a source at the wanted rate is passed on at once; late finished pictures give way to newer ones; one plan for all rates: a stated margin after a picture is finished instead of a part of its period, a grid that follows the source by small steps, and a spacing that can change with the display"
+    }
+  ],
   "changes": [
     "Extracted existing host GL Picture pipeline without SDL/ImGui references",
     "Per-instance GL procedure dispatch and lifecycle callbacks",
@@ -100,6 +122,8 @@
     "image_pipeline": "MIT",
     "pacing_header": "MIT (owner grant; historical PolyForm notice retained)",
     "layout_capture_sdl2": "MIT (Matthew Stanley owner contributions)",
-    "frame_motion": "MIT. Both donor files carry an SPDX MIT header and have Matthew Stanley as their only author; the repositories they come from are PolyForm Noncommercial 1.0.0 (psxrecomp) and GPL-3.0-or-later (gc-wii-core, whose LICENSE-SCOPE.md grants his contributions under MIT) as a whole"
+    "frame_motion": "MIT. Both donor files carry an SPDX MIT header and have Matthew Stanley as their only author; the repositories they come from are PolyForm Noncommercial 1.0.0 (psxrecomp) and GPL-3.0-or-later (gc-wii-core, whose LICENSE-SCOPE.md grants his contributions under MIT) as a whole",
+    "two_screens": "MIT (Matthew Stanley owner contributions)",
+    "interpolation": "MIT (Matthew Stanley owner contributions)"
   }
 }
