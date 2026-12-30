@@ -66,7 +66,8 @@
         {
           "path": "runtime/src/scanout_motion.inc",
           "git_blob": "7d39f136653013dbbd99c1f55f8bddba3ef97571",
-          "sha256": "4b89d10649da8802832d68d3baff7bccbb381fbc22f4ffcd403760f88b242329"
+          "sha256": "4b89d10649da8802832d68d3baff7bccbb381fbc22f4ffcd403760f88b242329",
+          "license_header": "SPDX-License-Identifier: MIT"
         }
       ]
     },
@@ -77,7 +78,8 @@
         {
           "path": "native/gx/scanout_interpolation.inc",
           "git_blob": "74c0a0018cddf14d48fcc5a711bf1a42851a1061",
-          "sha256": "3f12563d0d82e77d12339264025b44d6c187904027f6f1686cc169eab166e6da"
+          "sha256": "3f12563d0d82e77d12339264025b44d6c187904027f6f1686cc169eab166e6da",
+          "license_header": "SPDX-License-Identifier: MIT"
         }
       ]
     }
@@ -98,6 +100,6 @@
     "image_pipeline": "MIT",
     "pacing_header": "MIT (owner grant; historical PolyForm notice retained)",
     "layout_capture_sdl2": "MIT (Matthew Stanley owner contributions)",
-    "frame_motion": "MIT (SPDX header of both donor files; Matthew Stanley contributions; the donor repositories' aggregate licenses differ)"
+    "frame_motion": "MIT. Both donor files carry an SPDX MIT header and have Matthew Stanley as their only author; the repositories they come from are PolyForm Noncommercial 1.0.0 (psxrecomp) and GPL-3.0-or-later (gc-wii-core, whose LICENSE-SCOPE.md grants his contributions under MIT) as a whole"
   }
 }
