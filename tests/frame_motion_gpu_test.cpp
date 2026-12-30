@@ -62,7 +62,7 @@ static GLuint Compile(GLenum type, const std::string &text) {
 static GLuint Program(const char *step) {
     const GLuint program = glCreateProgram();
     const GLuint vertex = Compile(0x8B31, "#version 330\nvoid main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n");
-    const GLuint fragment = Compile(0x8B30, std::string("#version 330\nuniform vec4 fm_size, fm_time;\nuniform sampler2D input0, input1, input2;\nout vec4 color;\n"
+    const GLuint fragment = Compile(0x8B30, std::string("#version 330\nuniform vec4 fm_size, fm_time, fm_veil;\nuniform sampler2D input0, input1, input2;\nout vec4 color;\n"
         "#define FM_LOAD0(p) texelFetch(input0, p, 0)\n#define FM_LOAD1(p) texelFetch(input1, p, 0)\n#define FM_LOAD2(p) texelFetch(input2, p, 0)\n"
         "#define FM_LINEAR0(uv) textureLod(input0, uv, 0.0)\n#define FM_LINEAR1(uv) textureLod(input1, uv, 0.0)\n") +
         RETRO_FRAME_MOTION_COMMON + step + "void main() { color = fm_step(gl_FragCoord.xy); }\n");
@@ -85,6 +85,8 @@ static GLuint Texture(int w, int h, const void *data) {
 }
 struct Device {
     GLuint programs[StepCount]{}, target = 0;
+    retro_frame_motion_veil veil{};
+    Device() { retro_frame_motion_veil_clear(&veil); }
     bool Open() {
         GLuint arrays = 0;
         glGenVertexArrays(1, &arrays); glBindVertexArray(arrays);
@@ -103,7 +105,8 @@ struct Device {
         const char *names[] = {"input0", "input1", "input2"};
         for (int i = 0; i < 3; ++i) { glActiveTexture(0x84C0 + i); glBindTexture(GL_TEXTURE_2D, inputs[i]); glUniform1i(glGetUniformLocation(programs[step], names[i]), i); }
         glUniform4f(glGetUniformLocation(programs[step], "fm_size"), float(sceneW), float(sceneH), float(retro_frame_motion_tile(sceneH)), float(retro_frame_motion_tile_log2(sceneH)));
-        glUniform4f(glGetUniformLocation(programs[step], "fm_time"), phase, 0, 0, 0);
+        glUniform4f(glGetUniformLocation(programs[step], "fm_time"), phase, veil.slack, 0, 0);
+        glUniform4f(glGetUniformLocation(programs[step], "fm_veil"), veil.color[0], veil.color[1], veil.color[2], veil.left);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         return out;
     }
@@ -215,6 +218,34 @@ static int Motion(Device &gl, int w, int h) {
     REQUIRE(Apart(between, finished, panel) == 0);
     REQUIRE(Apart(between, wanted, [&](int x, int y) { return inside(x, y) && !panel(x, y); }) < Apart(now, wanted, inside) * .3);
 
+    // The same under fades over all of it, each rounded to 8 bits as a title's own drawing is.
+    const auto fade = [](Image image, const float *color, float left) {
+        for (size_t i = 0; i < image.data.size(); ++i) if (i % 4 != 3) {
+            const float v = std::fmin(1.f, image.data[i] / 255.f * left + color[i % 4]);
+            image.data[i] = std::uint8_t(v * 255 + .5f);
+        }
+        return image;
+    };
+    const struct { float color[3], left; } fades[] = {{{0, 0, 0}, 87 / 255.f}, {{.1f, .02f, 0}, .9f}, {{.2f, .2f, .2f}, 1}};
+    for (int from = 0; from < 3; ++from) {
+        Image dimmed = finished, truth = wanted;
+        for (int i = from; i < (from ? 3 : 1); ++i) {
+            dimmed = fade(dimmed, fades[i].color, fades[i].left);
+            truth = fade(truth, fades[i].color, fades[i].left);
+            retro_frame_motion_veil_add(&gl.veil, fades[i].color, fades[i].left);
+        }
+        const Image faded = gl.Between(before, now, dimmed, .5f);
+        const double error = Apart(faded, truth, [&](int x, int y) { return inside(x, y) && !panel(x, y); }), without = Apart(dimmed, truth, inside);
+        std::printf("under fades from %d: %.2f, %.2f without\n", from, error, without);
+        REQUIRE(error < without * .3);
+        // Where the scene shows through a panel, a fade may bring the two within its rounding.
+        REQUIRE(Apart(faded, dimmed, text) == 0);
+        REQUIRE(Apart(faded, dimmed, panel) < .02);
+        retro_frame_motion_veil_clear(&gl.veil);
+        // Not told of the fade: the finished picture, as it is.
+        REQUIRE(Apart(gl.Between(before, now, dimmed, .5f), dimmed, inside) < without * .1);
+    }
+
     // A figure moving over standing scenery: it is halfway, and the scenery stands.
     const auto figure = [&](float x0, float y0) {
         return Paint(w, h, [=](float x, float y, float *rgb) {
@@ -239,7 +270,7 @@ static int Hlsl() {
     if (!compile) { std::puts("no HLSL compiler here"); return 0; }
     for (const char *profile : {"ps_4_0", "ps_5_0"}) for (int i = 0; i < StepCount; ++i) {
         const std::string text = std::string("#define vec2 float2\n#define vec3 float3\n#define vec4 float4\n#define ivec2 int2\n#define mix lerp\n#define mod(x, y) fmod(x, y)\n"
-            "cbuffer b : register(b0) { vec4 fm_size; vec4 fm_time; };\nTexture2D<float4> t0 : register(t0); Texture2D<float4> t1 : register(t1); Texture2D<float4> t2 : register(t2);\n"
+            "cbuffer b : register(b0) { vec4 fm_size; vec4 fm_time; vec4 fm_veil; };\nTexture2D<float4> t0 : register(t0); Texture2D<float4> t1 : register(t1); Texture2D<float4> t2 : register(t2);\n"
             "SamplerState s0 : register(s0); SamplerState s1 : register(s1);\n"
             "#define FM_LOAD0(p) t0.Load(int3(p, 0))\n#define FM_LOAD1(p) t1.Load(int3(p, 0))\n#define FM_LOAD2(p) t2.Load(int3(p, 0))\n"
             "#define FM_LINEAR0(uv) t0.SampleLevel(s0, uv, 0.0)\n#define FM_LINEAR1(uv) t1.SampleLevel(s1, uv, 0.0)\n") +
