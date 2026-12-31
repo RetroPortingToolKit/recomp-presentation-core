@@ -106,6 +106,35 @@ static inline int retro_frame_motion_slots(retro_frame_motion_cadence *c,
     return count;
 }
 
+/* ---- 2D over the whole scene ----
+ *
+ * A fade, a flash or a dimmed background changes every pixel after the scene was kept. A host that notes the
+ * flat ones here lets the scene move on under them; without that FINISH takes such a picture for 2D all over. */
+typedef struct retro_frame_motion_veil {
+    float color[3];          /* Added to the scene, 0..1. */
+    float left;              /* What is left of the scene itself. */
+    float slack;             /* How far 8-bit rounding may take a pixel from this. */
+} retro_frame_motion_veil;
+
+static inline void retro_frame_motion_veil_clear(retro_frame_motion_veil *v)
+{
+    v->color[0] = v->color[1] = v->color[2] = 0.0f;
+    v->left = 1.0f;
+    v->slack = 0.002f;
+}
+/* One more over it: picture = picture * left + color. */
+static inline void retro_frame_motion_veil_add(retro_frame_motion_veil *v, const float color[3], float left)
+{
+    int i;
+    if (left == 1.0f && color[0] == 0.0f && color[1] == 0.0f && color[2] == 0.0f) return;
+    for (i = 0; i < 3; ++i) {
+        const float c = v->color[i] * left + color[i];
+        v->color[i] = c > 1.0f ? 1.0f : c;
+    }
+    v->left *= left;
+    v->slack += 0.004f;
+}
+
 /* ---- What ----
  *
  * Images are 8-bit RGBA without filtering between steps unless said otherwise. With `w`, `h` the size of
@@ -130,7 +159,8 @@ static inline int retro_frame_motion_slots(retro_frame_motion_cadence *c,
  * for a pixel centre. The text is the common ground of GLSL 3.30, GLSL ES 3.00 and, with the usual
  * names defined (vec2 float2, ivec2 int2, mix lerp, fract frac), HLSL. Before it the host declares
  *   vec4 fm_size;   w, h, t, log2(t)
- *   vec4 fm_time;   phase, 0, 0, 0
+ *   vec4 fm_time;   phase, slack of the veil, 0, 0
+ *   vec4 fm_veil;   color of the veil, what it leaves of the scene
  *   FM_LOADn(p)     texel p (ivec2) of input n as vec4, n = 0..2
  *   FM_LINEARn(uv)  input n sampled at uv (0..1), no mip levels, clamped, n = 0..1 */
 
@@ -394,13 +424,15 @@ static inline int retro_frame_motion_levels_height(int h) { return h + h / 2; }
 "    return result;\n" \
 "}\n"
 
-/* 2D belongs to the newer picture: wherever the title drew over its scene, its finished picture stays. */
+/* 2D belongs to the newer picture: wherever the title drew over its scene, its finished picture stays. So it
+   does where nothing moved, to the last bit. A flat veil over the scene is no reason to stop it. */
 #define RETRO_FRAME_MOTION_FINISH \
 "vec4 fm_step(vec2 position) {\n" \
 "    ivec2 texel = ivec2(position);\n" \
 "    vec4 moved = FM_LOAD0(texel), finished = FM_LOAD2(texel);\n" \
-"    bool own = moved.a < 0.5 || !fm_same(finished.rgb, FM_LOAD1(texel).rgb);\n" \
-"    return vec4(own ? finished.rgb : moved.rgb, 1.0);\n" \
+"    vec3 scene = FM_LOAD1(texel).rgb, d = abs(finished.rgb - min(scene * fm_veil.a + fm_veil.rgb, vec3(1.0, 1.0, 1.0)));\n" \
+"    bool own = moved.a < 0.5 || fm_same(moved.rgb, scene) || max(d.x, max(d.y, d.z)) > fm_time.y;\n" \
+"    return vec4(own ? finished.rgb : min(moved.rgb * fm_veil.a + fm_veil.rgb, vec3(1.0, 1.0, 1.0)), 1.0);\n" \
 "}\n"
 
 #ifdef __cplusplus
